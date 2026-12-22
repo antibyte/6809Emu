@@ -41,6 +41,15 @@ pub trait MemoryIo: Send + std::fmt::Debug {
     fn poll_firq(&mut self) -> bool {
         false
     }
+    /// /NMI is edge-sensitive: true once for every falling edge since the last call.
+    fn poll_nmi(&mut self) -> bool {
+        false
+    }
+    /// Current level of the /HALT line. While it is asserted the CPU stops
+    /// between two instructions and only time passes.
+    fn poll_halt(&mut self) -> bool {
+        false
+    }
     /// Hardware RESET line: return device registers to their power-on/reset state.
     fn reset(&mut self) {}
     /// Effective CPU (E) clock in Hz, e.g. after a SAM speed-up. `None` = host default.

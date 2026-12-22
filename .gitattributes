@@ -18,6 +18,8 @@
 
 # Binaries and assets that must stay as-is
 *.bin binary
+*.rom binary
+*.dsk binary
 *.png binary
 *.ico binary
 *.icns binary

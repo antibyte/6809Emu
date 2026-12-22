@@ -24,9 +24,11 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import ShortcutsOverlay from "./lib/components/ShortcutsOverlay.svelte";
   import UpdateDialog from "./lib/components/UpdateDialog.svelte";
+  import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import { t, locale, toggleLocale } from "./lib/i18n";
   import { theme, cycleTheme } from "./lib/theme";
   import { showToast } from "./lib/toast";
+  import { confirmDiskLoss, disks, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
   import { registerShortcuts } from "./lib/shortcuts";
   import {
     checkForUpdates,
@@ -480,6 +482,7 @@ start   LDA  #$42
     machineState = await api.getMachineState();
     aciaEnabled = machineState.acia.enabled;
     videoFrame = await api.getVideoFrame();
+    await refreshDisks();
     if (aciaEnabled) {
       aciaTerminal = await api.getAciaTerminal();
     } else {
@@ -672,6 +675,36 @@ start   LDA  #$42
   async function handlePeripheralReset() {
     running = false;
     await refresh();
+  }
+
+  async function handleDiskController(on: boolean) {
+    await withBusy(async () => {
+      try {
+        await setDiskController(on);
+        await refresh();
+      } catch {
+        showToast(translate("disks.controllerFailed"), "error");
+      }
+    });
+  }
+
+  /** CoCo 2 with the built-in NitrOS-9 disks, from any machine, in one go. */
+  async function handleStartOs9() {
+    if (!(await confirmDiskLoss())) return;
+    if (machineState.kind !== "coco2" && !(await handleMachineChange("coco2", true))) return;
+    try {
+      await startOs9();
+    } catch {
+      showToast(translate("disks.os9Failed"), "error");
+      return;
+    }
+    setPanel("video", true);
+    if (compactLayout) activeMainTab = "video";
+    await refresh();
+    await handleRun();
+    showToast(translate("disks.os9Started"), "info", 8000);
+    await tick();
+    document.querySelector<HTMLElement>(".crt-body")?.focus();
   }
 
   async function refresh() {
@@ -973,7 +1006,7 @@ start   LDA  #$42
 
   async function setupAciaEchoDemo() {
     if (machineState.kind !== "bare") {
-      await handleMachineChange("bare");
+      await handleMachineChange("bare", true);
     }
     const dto = await api.setAciaConfig({
       enabled: true,
@@ -989,14 +1022,14 @@ start   LDA  #$42
 
   async function setupCocoVideoDemo() {
     if (machineState.kind !== "coco2") {
-      await handleMachineChange("coco2");
+      await handleMachineChange("coco2", true);
     }
     setPanel("video", true);
   }
 
   async function setupAyDemo() {
     if (machineState.kind !== "bare") {
-      await handleMachineChange("bare");
+      await handleMachineChange("bare", true);
     }
     const dto = await api.setAyConfig({
       enabled: true,
@@ -1010,7 +1043,7 @@ start   LDA  #$42
 
   async function setupSpeechDemo() {
     if (machineState.kind !== "bare") {
-      await handleMachineChange("bare");
+      await handleMachineChange("bare", true);
     }
     // aymusic leaves the AY noise channel running; keep it off for speech.
     if (machineState.ay?.enabled) {
@@ -1028,6 +1061,12 @@ start   LDA  #$42
   }
 
   async function handleLoadExample(source: string, exampleId?: string) {
+    const machine: MachineKind | null = ["coco2", "coco2video", "coco2sg4"].includes(exampleId ?? "")
+      ? "coco2"
+      : ["aciaecho", "aymusic", "speechhello"].includes(exampleId ?? "")
+        ? "bare"
+        : null;
+    if (machine && machine !== machineState.kind && !(await confirmDiskLoss())) return;
     asmSource = source;
     const needsAcia = exampleId === "aciaecho";
     const needsCoco =
@@ -1185,6 +1224,7 @@ start   LDA  #$42
   }
 
   async function handleLoadSession() {
+    if (!(await confirmDiskLoss())) return;
     await withBusy(async () => {
       try {
         await api.pauseEmulator();
@@ -1328,8 +1368,12 @@ start   LDA  #$42
     });
   }
 
-  async function handleMachineChange(kind: MachineKind) {
-    if (machineChanging || machineState.kind === kind) return;
+  /** `confirmed`: the user already agreed to lose unsaved disk changes.
+   *  True if the machine was changed. */
+  async function handleMachineChange(kind: MachineKind, confirmed = false): Promise<boolean> {
+    if (machineChanging || machineState.kind === kind) return false;
+    if (!confirmed && !(await confirmDiskLoss())) return false;
+    let changed = false;
     machineChanging = true;
     await withBusy(async () => {
       try {
@@ -1357,12 +1401,14 @@ start   LDA  #$42
         trace = [];
         await refresh();
         showToast(translate("machine.changed"), "info");
+        changed = true;
       } catch {
         showToast(translate("toast.sessionError"), "error");
       } finally {
         machineChanging = false;
       }
     });
+    return changed;
   }
 
   // ---- Layout actions ----
@@ -1766,7 +1812,10 @@ start   LDA  #$42
     onCpuVariantChange={handleCpuVariantChange}
     machineKind={machineState.kind}
     {machineProfiles}
-    onMachineChange={handleMachineChange}
+    onMachineChange={(kind) => void handleMachineChange(kind)}
+    diskController={$disks?.controller ?? null}
+    onDiskControllerToggle={(on) => void handleDiskController(on)}
+    onStartOs9={() => void handleStartOs9()}
     {machineChanging}
     {loadAddr}
     {resetPc}
@@ -1911,7 +1960,10 @@ start   LDA  #$42
                 />
               {:else if item.id === "peripherals"}
                 <PeripheralsPanel
+                  kind={machineState.kind}
                   onMachineReset={handlePeripheralReset}
+                  onDiskRestart={() => void refresh()}
+                  onStartOs9={() => void handleStartOs9()}
                   onClose={() => handlePanelClose("peripherals")}
                 />
               {/if}
@@ -2048,7 +2100,10 @@ start   LDA  #$42
         {#if hasVideo}
           <section class="compact-panel" class:tab-hidden={activeMainTab !== "peripherals"}>
             <PeripheralsPanel
+              kind={machineState.kind}
               onMachineReset={handlePeripheralReset}
+              onDiskRestart={() => void refresh()}
+              onStartOs9={() => void handleStartOs9()}
               onClose={() => handlePanelClose("peripherals")}
             />
           </section>
@@ -2219,6 +2274,8 @@ start   LDA  #$42
   onSkip={handleUpdateSkip}
   onClose={handleUpdateLater}
 />
+
+<ConfirmDialog />
 
 <Toast />
 

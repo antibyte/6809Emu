@@ -91,6 +91,15 @@ pub fn run() {
             commands::machine_cartridge_insert,
             commands::machine_cartridge_eject,
             commands::machine_cartridge_state,
+            commands::machine_disk_state,
+            commands::machine_disk_controller,
+            commands::machine_disk_insert,
+            commands::machine_disk_insert_blank,
+            commands::machine_disk_eject,
+            commands::machine_disk_write_protect,
+            commands::machine_disk_export,
+            commands::machine_disk_mark_saved,
+            commands::machine_start_os9,
             commands::set_pia_control_line_cmd,
         ])
         .run(tauri::generate_context!())

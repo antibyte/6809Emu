@@ -54,6 +54,10 @@
     <path d="M8 11V2M4 6l4-4 4 4M2 13h12v2H2z" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === "save"}
     <path d="M3 2h8l3 3v9H3V2zm2 0v4h6V2H5zm1 6h4v5H6V8z" fill-rule="evenodd" />
+  {:else if name === "disk"}
+    <rect x="2" y="2" width="12" height="12" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <circle cx="8" cy="6.8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M8 10.4v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
   {:else if name === "folder-open"}
     <path d="M1 3h5l2 2h7v9H1V3zm1 2v8h12l-2-4 2-4H2z" fill-rule="evenodd" />
   {:else if name === "settings"}

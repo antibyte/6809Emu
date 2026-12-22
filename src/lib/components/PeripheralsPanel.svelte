@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { save } from "@tauri-apps/plugin-dialog";
-  import { writeFile } from "@tauri-apps/plugin-fs";
   import { t } from "../i18n";
+  import DiskDrives from "./DiskDrives.svelte";
   import Icon from "./Icon.svelte";
+  import { refreshDisks } from "../disks";
+  import { errorText, saveBytes, type Bytes } from "../saveFile";
   import { showToast } from "../toast";
+  import type { MachineKind } from "../types";
   import {
     cartridgeEject,
     cartridgeInsert,
@@ -21,14 +23,22 @@
   } from "../machineApi";
 
   let {
+    kind,
     pollMs = 400,
     onMachineReset,
+    onDiskRestart,
+    onStartOs9,
     onClose,
   }: {
+    kind: MachineKind;
     /** How often tape / cartridge state and printer output are fetched. */
     pollMs?: number;
     /** Called after inserting / removing a cartridge (the backend resets the machine). */
     onMachineReset?: () => void;
+    /** Called after the disk controller was plugged in or out (the machine
+     *  restarts, but keeps running). */
+    onDiskRestart?: () => void;
+    onStartOs9?: () => void;
     onClose?: () => void;
   } = $props();
 
@@ -49,8 +59,6 @@
   let tapeInput: HTMLInputElement | undefined = $state();
   let cartInput: HTMLInputElement | undefined = $state();
   let printerEl: HTMLPreElement | undefined = $state();
-
-  type Bytes = Uint8Array<ArrayBuffer>;
 
   interface Stick {
     x: number;
@@ -80,6 +88,7 @@
         cassetteState(),
         cartridgeState(),
         printerTakeOutput(),
+        refreshDisks(),
       ]);
       available = cas !== null;
       cassette = cas;
@@ -146,10 +155,6 @@
 
   // ---- files ------------------------------------------------------------
 
-  function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-  }
-
   async function readPicked(input: HTMLInputElement | undefined): Promise<{ name: string; bytes: Bytes } | null> {
     const file = input?.files?.[0];
     if (input) input.value = ""; // allow picking the same file again
@@ -159,44 +164,6 @@
     } catch (e) {
       showToast(`${$t("peripherals.loadFailed")}: ${errorText(e)}`, "error");
       return null;
-    }
-  }
-
-  function downloadBlob(name: string, bytes: Bytes) {
-    const blob = new Blob([bytes], { type: "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  /** Native save dialog + fs write; falls back to a browser download. */
-  async function saveBytes(
-    name: string,
-    bytes: Bytes,
-    filterName: string,
-    extensions: string[]
-  ): Promise<boolean> {
-    let path: string | null;
-    try {
-      path = await save({
-        title: $t("peripherals.save"),
-        defaultPath: name,
-        filters: [{ name: filterName, extensions }],
-      });
-    } catch {
-      downloadBlob(name, bytes);
-      return true;
-    }
-    if (!path) return false;
-    try {
-      await writeFile(path, bytes);
-      return true;
-    } catch (e) {
-      showToast(`${$t("peripherals.saveFailed")}: ${errorText(e)}`, "error");
-      return false;
     }
   }
 
@@ -374,6 +341,8 @@
     {#if !available}
       <div class="empty-line">{$t("peripherals.unavailable")}</div>
     {:else}
+      <DiskDrives {kind} onRestart={onDiskRestart} {onStartOs9} />
+
       <!-- Cassette -->
       <section class="group" aria-label={$t("peripherals.cassette")}>
         <div class="group-head">

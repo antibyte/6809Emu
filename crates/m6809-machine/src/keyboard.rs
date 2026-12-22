@@ -160,6 +160,15 @@ enum Pending {
     Up(String),
 }
 
+/// One key change of a text typed by [`KeyboardMatrix::type_later`].
+#[derive(Debug, Clone)]
+struct ScriptedKey {
+    at: u64,
+    layout: KeyboardLayout,
+    key: char,
+    down: bool,
+}
+
 /// 7 × 8 keyboard matrix plus the host key bookkeeping. Only transient input
 /// state lives here, so nothing is serialized (a restored session starts
 /// with all keys up).
@@ -184,6 +193,9 @@ pub struct KeyboardMatrix {
     /// Release time + 1 of every physical key (0 = never released).
     #[serde(skip)]
     released_at: [[u64; 8]; 7],
+    /// Text still to be typed, in time order.
+    #[serde(skip)]
+    script: VecDeque<ScriptedKey>,
 }
 
 impl KeyboardMatrix {
@@ -205,9 +217,41 @@ impl KeyboardMatrix {
     /// Advance emulated time and apply queued key changes that are due.
     pub fn advance(&mut self, ticks: u64) {
         self.now = self.now.saturating_add(ticks);
+        while self.script.front().is_some_and(|s| s.at <= self.now) {
+            if let Some(s) = self.script.pop_front() {
+                let (code, key) = match s.key {
+                    '\n' => ("Enter", None),
+                    c => ("Script", Some(c.to_string())),
+                };
+                self.host_event(s.layout, code, key.as_deref(), s.down);
+            }
+        }
         if !self.queue.is_empty() {
             self.process();
         }
+    }
+
+    /// Type `text` by itself, starting `delay` ticks from now ('\n' = ENTER).
+    /// Losing the host focus does not interrupt it.
+    pub fn type_later(&mut self, layout: KeyboardLayout, delay: u64, text: &str) {
+        let hold = self.min_hold.max(1);
+        let mut at = self.now + delay;
+        for key in text.chars() {
+            for down in [true, false] {
+                self.script.push_back(ScriptedKey {
+                    at,
+                    layout,
+                    key,
+                    down,
+                });
+                at += 2 * hold;
+            }
+        }
+    }
+
+    /// Forget text that has not been typed yet.
+    pub fn cancel_script(&mut self) {
+        self.script.clear();
     }
 
     /// Key changes still waiting for their minimum hold time.

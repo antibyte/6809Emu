@@ -1,6 +1,7 @@
 use m6809_core::{IoRegisterView, IoWriteResult, MemoryIo};
 
 use crate::ay38910::{Ay38910, AyConfig, AyStateDto};
+use crate::disk_controller::DiskController;
 use crate::mc6850::{Acia6850, AciaConfig, AciaTerminalDto};
 use crate::pia6821::{Pia6821, PiaConfig, PiaStateDto};
 use crate::speech::{SpeechBox, SpeechConfig, SpeechStateDto};
@@ -217,7 +218,44 @@ impl MachineContainer {
         }
     }
 
+    /// The AY answers at `addr`. In the I/O range of a plugged-in disk
+    /// controller it gives way, or no disk could be read.
+    fn ay_at(&self, addr: u16) -> bool {
+        self.ay.enabled() && self.ay.handles(addr) && !self.disk_controller_at(addr)
+    }
+
+    fn disk_controller_at(&self, addr: u16) -> bool {
+        (0xFF40..=0xFF4F).contains(&addr)
+            && self
+                .with_peripherals(|p| p.disk_at(addr).is_some())
+                .unwrap_or(false)
+    }
+
+    /// The disk controller hides the enabled AY.
+    pub fn disk_hides_ay(&self) -> bool {
+        self.ay.enabled()
+            && (0xFF40..=0xFF4F).any(|a| self.ay.handles(a) && self.disk_controller_at(a))
+    }
+
     // ---- CoCo / Dragon board peripherals ----
+
+    /// Run `f` on the disk controller (`None` without a CoCo / Dragon board).
+    pub fn with_disk<R>(&self, f: impl FnOnce(&mut DiskController) -> R) -> Option<R> {
+        self.with_peripherals(|p| f(p.disk_mut()))
+    }
+
+    pub fn plug_disk_controller(&self, on: bool) -> Option<()> {
+        self.with_peripherals(|p| p.plug_disk_controller(on))
+    }
+
+    /// Type `text` by itself, `delay_ms` of emulated time from now.
+    pub fn type_later(&mut self, delay_ms: u32, text: &str) {
+        match self.board.as_mut() {
+            Some(BoardState::Coco2(m)) => m.type_later(delay_ms, text),
+            Some(BoardState::Dragon32(m)) => m.type_later(delay_ms, text),
+            None => {}
+        }
+    }
 
     /// Run `f` on the board peripherals (`None` without a CoCo / Dragon board).
     fn with_peripherals<R>(&self, f: impl FnOnce(&mut Peripherals) -> R) -> Option<R> {
@@ -321,7 +359,7 @@ impl MemoryIo for MachineContainer {
         if self.speech.handles(addr) {
             return Some(self.speech.read(addr));
         }
-        if self.ay.enabled() && self.ay.handles(addr) {
+        if self.ay_at(addr) {
             return Some(self.ay.read(addr));
         }
         match self.msbasic_region(addr) {
@@ -347,7 +385,7 @@ impl MemoryIo for MachineContainer {
         if self.speech.handles(addr) {
             return Some(self.speech.peek(addr));
         }
-        if self.ay.enabled() && self.ay.handles(addr) {
+        if self.ay_at(addr) {
             return Some(self.ay.peek(addr));
         }
         match self.msbasic_region(addr) {
@@ -376,7 +414,7 @@ impl MemoryIo for MachineContainer {
             self.speech.write(addr, value);
             return IoWriteResult::Consumed;
         }
-        if self.ay.enabled() && self.ay.handles(addr) {
+        if self.ay_at(addr) {
             self.ay.write(addr, value);
             return IoWriteResult::Consumed;
         }
@@ -469,6 +507,22 @@ impl MemoryIo for MachineContainer {
         match self.board.as_mut() {
             Some(BoardState::Coco2(m)) => m.board_poll_firq(),
             Some(BoardState::Dragon32(m)) => m.board_poll_firq(),
+            None => false,
+        }
+    }
+
+    fn poll_nmi(&mut self) -> bool {
+        match self.board.as_mut() {
+            Some(BoardState::Coco2(m)) => m.board_poll_nmi(),
+            Some(BoardState::Dragon32(m)) => m.board_poll_nmi(),
+            None => false,
+        }
+    }
+
+    fn poll_halt(&mut self) -> bool {
+        match self.board.as_mut() {
+            Some(BoardState::Coco2(m)) => m.board_poll_halt(),
+            Some(BoardState::Dragon32(m)) => m.board_poll_halt(),
             None => false,
         }
     }

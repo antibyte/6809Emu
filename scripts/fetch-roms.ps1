@@ -1,4 +1,4 @@
-# Download Microsoft BASIC ROM images used by the CoCo 2 / Dragon 32 profiles.
+# Download the BASIC and disk controller ROM images used by the CoCo 2 / Dragon 32 profiles.
 # Source: Color Computer Archive (XRoar / MAME-MESS layouts).
 # Copyright remains with Microsoft / Tandy / Dragon Data.
 
@@ -20,6 +20,11 @@ $files = @(
         Uri  = "https://colorcomputerarchive.com/repo/ROMs/XRoar/CoCo/BASIC_OS/extbas11.rom"
         Out  = Join-Path $dest "extbas11.rom"
         Size = 8192
+    },
+    @{
+        Uri  = "https://colorcomputerarchive.com/repo/ROMs/XRoar/CoCo/DOS/disk11.rom"
+        Out  = Join-Path $dest "disk11.rom"
+        Size = 8192
     }
 )
 
@@ -39,6 +44,7 @@ $extract = Join-Path $staging "dragon32"
 if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
 Expand-Archive -Path $zip -DestinationPath $extract -Force
 Copy-Item (Join-Path $extract "d32.rom") (Join-Path $dest "d32.rom") -Force
+Copy-Item (Join-Path $extract "ddos10.rom") (Join-Path $dest "ddos10.rom") -Force
 
 $hex = Join-Path $staging "ExBasROM.hex"
 Write-Host "Downloading Grant Searle ExBasROM.hex ..."

@@ -4,6 +4,10 @@ use crate::cpu::Cpu;
 use crate::memory::Memory;
 use crate::types::{CpuState, CpuVariant, LoadConfig, StepResult, Trap};
 
+/// Longest /HALT wait (cycles) handled within one step, so that a line that is
+/// never released still leaves the host in control.
+const HALT_WAIT_LIMIT: u32 = 2_000;
+
 /// Complete M6809 emulator combining CPU and memory.
 #[derive(Debug, Clone)]
 pub struct Emulator {
@@ -31,22 +35,51 @@ impl Emulator {
     /// Execute one instruction (or one SYNC/CWAI wait quantum, or one interrupt
     /// entry), advance the devices by the same number of cycles and re-sample
     /// the level-sensitive /IRQ and /FIRQ lines.
+    ///
+    /// The CPU samples /HALT before the last cycle of an instruction. A line
+    /// asserted by the instruction itself (its last cycle is the bus access)
+    /// therefore stops the CPU only after the following instruction. The CoCo
+    /// disk routines depend on it: the last byte of a sector is stored after
+    /// the read that asserts /HALT and before the NMI. The cycles spent waiting
+    /// are added to the instruction they follow.
     pub fn step(&mut self) -> StepResult {
-        let result = self.cpu.step(&mut self.memory);
+        let halt = match &mut self.memory.io {
+            Some(io) => io.poll_halt(),
+            None => false,
+        };
+        let mut result = if halt && self.cpu.halt_waiting {
+            self.cpu.halt_step()
+        } else {
+            self.cpu.step(&mut self.memory)
+        };
+        self.cpu.halt_waiting = false;
         if let Some(io) = &mut self.memory.io {
             io.tick(result.cycles);
+            if halt {
+                let mut waited = 0;
+                while waited < HALT_WAIT_LIMIT && io.poll_halt() {
+                    io.tick(1);
+                    waited += 1;
+                }
+                result.cycles += waited;
+                self.cpu.total_cycles += u64::from(waited);
+                self.cpu.halt_waiting = io.poll_halt();
+            }
         }
         self.sample_interrupt_lines();
         result
     }
 
     fn sample_interrupt_lines(&mut self) {
-        let (irq, firq) = match &mut self.memory.io {
-            Some(io) => (io.poll_irq(), io.poll_firq()),
-            None => (false, false),
+        let (irq, firq, nmi) = match &mut self.memory.io {
+            Some(io) => (io.poll_irq(), io.poll_firq(), io.poll_nmi()),
+            None => (false, false, false),
         };
         self.cpu.irq_line = irq;
         self.cpu.firq_line = firq;
+        if nmi {
+            self.trigger_nmi();
+        }
     }
 
     /// Effective E clock of the attached machine (SAM speed-up aware).

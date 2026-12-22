@@ -9,7 +9,8 @@
 //!   `$8000-$FEFF` RAM (the 64K CoCo has real RAM there; the Dragon 32's
 //!   32K x 1 RAM does not decode A15, so it mirrors `$0000-$7EFF`).
 //! - `$FF00-$FF1F` PIA0, `$FF20-$FF3F` PIA1 (4 registers, mirrored)
-//! - `$FF40-$FF5F` cartridge I/O (SCS), `$FF60-$FFBF` unused: read `$FF`
+//! - `$FF40-$FF5F` cartridge I/O (SCS: the disk controller, if plugged in),
+//!   `$FF60-$FFBF` unused: read `$FF`
 //!   (open-bus approximation), writes ignored
 //! - `$FFC0-$FFDF` SAM control register (write-only, reads `$FF`)
 //! - `$FFE0-$FFFF` vectors: ROM `$BFE0-$BFFF`, writes ignored
@@ -206,6 +207,7 @@ impl<S: BoardSpec> BoardCore<S> {
         self.rate_cycles = 0;
         self.rate_ticks = 0;
         self.peripherals.reset();
+        self.keyboard.cancel_script();
     }
 
     // ---- time -------------------------------------------------------------
@@ -413,8 +415,13 @@ impl<S: BoardSpec> BoardCore<S> {
                 self.apply_pin_inputs();
                 Some(self.pia1.read((addr & 3) as u8))
             }
+            0xFF40..=0xFF5F => {
+                let value = self.peripherals.disk_at(addr).map(|d| d.read(addr));
+                self.update_cart_line();
+                Some(value.unwrap_or(OPEN_BUS))
+            }
             0xFFE0..=0xFFFF => Some(S::rom_byte(0xBFE0 | (addr & 0x1F))),
-            // $FF40-$FF5F cartridge I/O, $FF60-$FFBF unused, $FFC0-$FFDF SAM.
+            // $FF60-$FFBF unused, $FFC0-$FFDF SAM.
             _ => Some(OPEN_BUS),
         }
     }
@@ -443,6 +450,10 @@ impl<S: BoardSpec> BoardCore<S> {
                     self.pia1
                         .peek_with_inputs((addr & 3) as u8, inputs.pia1_a, inputs.pia1_b),
                 )
+            }
+            0xFF40..=0xFF5F => {
+                let disk = self.peripherals.plugged_disk().filter(|d| d.handles(addr));
+                Some(disk.map_or(OPEN_BUS, |d| d.peek(addr)))
             }
             0xFFE0..=0xFFFF => Some(S::rom_byte(0xBFE0 | (addr & 0x1F))),
             _ => Some(OPEN_BUS),
@@ -477,16 +488,41 @@ impl<S: BoardSpec> BoardCore<S> {
                 self.pia1.write((addr & 3) as u8, value);
                 IoWriteResult::Consumed
             }
+            0xFF40..=0xFF5F => {
+                let Some(disk) = self.peripherals.disk_at(addr) else {
+                    return IoWriteResult::Ignored;
+                };
+                disk.write(addr, value);
+                self.update_cart_line();
+                IoWriteResult::Consumed
+            }
             0xFFC0..=0xFFDF => {
                 self.sam.write(addr);
                 IoWriteResult::Consumed
             }
-            // Cartridge I/O, unused space and the ROM vectors.
+            // Unused space and the ROM vectors.
             _ => IoWriteResult::Ignored,
         }
     }
 
+    /// Let PIA1 see a CART* change at once: a data request that is served and
+    /// raised again within one instruction still gives an edge.
+    fn update_cart_line(&mut self) {
+        let level = self.peripherals.cart_line();
+        self.pia1.set_cb1(level);
+    }
+
     // ---- outputs ----------------------------------------------------------
+
+    /// True once per /NMI edge (disk controller).
+    pub(crate) fn take_nmi(&mut self) -> bool {
+        self.peripherals.plugged_disk().is_some() && self.peripherals.disk_mut().take_nmi()
+    }
+
+    /// /HALT (disk controller waiting for a byte).
+    pub(crate) fn halt(&self) -> bool {
+        self.peripherals.plugged_disk().is_some_and(|d| d.halt())
+    }
 
     /// /IRQ: PIA0 IRQA (HS) | IRQB (FS).
     pub(crate) fn irq(&self) -> bool {
@@ -520,6 +556,14 @@ impl<S: BoardSpec> BoardCore<S> {
         self.keyboard.clear();
     }
 
+    /// Type `text` by itself, starting `delay_ms` of emulated time from now.
+    pub(crate) fn type_later(&mut self, delay_ms: u32, text: &str) {
+        let ticks_per_second = u64::from(TICKS_PER_E * S::BASE_CLOCK_HZ);
+        self.keyboard.set_min_hold(Self::min_key_hold_ticks());
+        self.keyboard
+            .type_later(S::LAYOUT, ticks_per_second * u64::from(delay_ms) / 1000, text);
+    }
+
     pub(crate) fn peripherals_mut(&mut self) -> &mut Peripherals {
         &mut self.peripherals
     }
@@ -534,7 +578,7 @@ impl<S: BoardSpec> BoardCore<S> {
             value,
         };
         let sam = &self.sam;
-        vec![
+        let mut regs = vec![
             reg(
                 0xFF00,
                 format!("PIA0 PA kbd rows/joy (DDRA ${:02X})", self.pia0.ddra),
@@ -565,7 +609,12 @@ impl<S: BoardSpec> BoardCore<S> {
             reg(0xFFD6, "SAM R1R0 (rate)".into(), sam.rate_bits()),
             reg(0xFFDA, "SAM M1M0 (RAM size)".into(), sam.memory_size_bits()),
             reg(0xFFDE, "SAM TY (map type)".into(), sam.map_type_all_ram() as u8),
-        ]
+        ];
+        if let Some(disk) = self.peripherals.plugged_disk() {
+            let at = regs.partition_point(|r| r.address < 0xFF40);
+            regs.splice(at..at, disk.io_registers());
+        }
+        regs
     }
 
     /// FS rising edges since power-up.
@@ -643,6 +692,21 @@ macro_rules! board_machine_impl {
             /// Level of the /FIRQ line: PIA1 IRQA | IRQB (CART*).
             pub fn board_poll_firq(&mut self) -> bool {
                 self.inner.get_mut().firq()
+            }
+
+            /// True once per /NMI edge.
+            pub fn board_poll_nmi(&mut self) -> bool {
+                self.inner.get_mut().take_nmi()
+            }
+
+            /// Level of the /HALT line.
+            pub fn board_poll_halt(&mut self) -> bool {
+                self.inner.get_mut().halt()
+            }
+
+            /// Type `text` by itself, `delay_ms` of emulated time from now.
+            pub fn type_later(&mut self, delay_ms: u32, text: &str) {
+                self.inner.get_mut().type_later(delay_ms, text);
             }
 
             /// Hardware RESET: PIAs, SAM, video timing and peripherals reset;
@@ -725,6 +789,14 @@ macro_rules! board_machine_impl {
 
             fn poll_firq(&mut self) -> bool {
                 self.board_poll_firq()
+            }
+
+            fn poll_nmi(&mut self) -> bool {
+                self.board_poll_nmi()
+            }
+
+            fn poll_halt(&mut self) -> bool {
+                self.board_poll_halt()
             }
 
             fn reset(&mut self) {

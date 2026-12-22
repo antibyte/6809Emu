@@ -17,12 +17,17 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
   - CoCo 2: Extended Color BASIC 1.1 (`$8000`) + Color BASIC 1.2 (`$A000`)
   - Dragon 32: Microsoft BASIC (`$8000`)
   - Microsoft BASIC (ACIA): Grant Searle ExBasROM (`$C000`), console via 6850 at `$A000`
+  - Floppy controllers: Disk Extended Color BASIC 1.1 and DragonDOS 1.0
 - CoCo 2 / Dragon 32 hardware: two MC6821 PIAs (all C1/C2 modes), MC6883 SAM
   (video address counter, CPU rate, map type, page bit), MC6847 VDG with all
   alphanumeric, semigraphics (SG4/6/8/12/24) and graphics modes (CG1 … RG6),
   60 Hz NTSC / 50 Hz PAL line and field timing, keyboard matrices, joysticks,
   6-bit DAC and single-bit sound, cassette (CLOAD/CSAVE via `.CAS`), printer,
   ROM cartridges
+- Floppy disks with four drives: WD1793 controller of the CoCo (FD-502) and
+  WD2797 of the Dragon, working on real track data; reads and writes `.dsk`,
+  `.vdk` and `.dmk` images
+- NitrOS-9 Level 1 (OS-9) boots on the CoCo 2 with one click
 - MC6850 ACIA (divide/word select, overrun, TDR + shift register) and
   AY-3-8910 PSG (all envelope shapes, measured volume curve)
 - Register viewer with editable values and condition flags
@@ -54,6 +59,29 @@ panel holds the cassette deck (`.CAS` files for CLOAD/CLOADM, CSAVE
 recordings), the printer output (LLIST / `PRINT #-2`), ROM cartridges
 (autostart via CART*) and joystick sliders. `SOUND`/`PLAY` are audible.
 
+**Floppy disks (CoCo 2 / Dragon 32)**
+
+The **Peripherals** panel has four drives. Inserting an image plugs the disk
+controller into the cartridge slot and restarts the machine, so a ROM cartridge
+and the controller exclude each other. Images may be `.dsk`/`.jvc`/`.os9`
+(plain sectors), `.vdk` or `.dmk`. Writes go to the copy in memory; the image
+file itself changes only when you save the disk. Sessions contain the disks.
+
+- CoCo 2 (Disk BASIC): `DIR`, `SAVE"NAME"`, `LOAD"NAME"`, `DSKINI0`, `DOS`.
+  New disks come formatted. Drives count from 0.
+- Dragon 32 (DragonDOS): `DIR 1`, `SAVE"NAME"`, `RUN"NAME"`. New disks are
+  unformatted, `DSKINIT 1` formats them. Drives count from 1.
+- The controller occupies `$FF40-$FF5F`. An AY-3-8910 at `$FF40-$FF4F` is hidden
+  meanwhile; move it, for example to `$FF60`.
+
+**NitrOS-9 (OS-9)**
+
+**File → Start NitrOS-9** switches to the CoCo 2, inserts the built-in system
+disks in drives 0 and 1 and types `DOS`. Loading takes about 20 seconds at 1×
+speed. Enter date and time as `2026/12/22 12:00:00` or just press Enter, then
+try `dir`, `dir /d1` or `free`. OS-9 is the operating system to use here: CP/M
+is 8080 code and does not run on a 6809.
+
 **Serial console (ACIA terminal)**
 
 1. In **Setup**, choose **Microsoft BASIC (ACIA)**
@@ -70,6 +98,10 @@ ACIA at 115200 baud (÷16). Keywords are **uppercase**.
 ROMs live under `crates/m6809-machine/roms/` and are embedded at compile time.
 They are copyrighted by Microsoft / Tandy / Dragon Data; redistribute only if
 you have the right to do so. Refresh copies with `scripts/fetch-roms.ps1`.
+The NitrOS-9 disks under `crates/m6809-machine/disks/` are the unmodified 40-track
+images of the official release 3.3.0 (`nos96809l1v030300coco2.zip`) of the
+[NitrOS-9 project](https://sourceforge.net/projects/nitros9/). They contain
+BASIC09, copyrighted by Motorola / Microware; the same restriction applies.
 
 ## Timing
 
@@ -154,7 +186,8 @@ cargo tauri build
 crates/m6809-core    — CPU, memory, execution engine
 crates/m6809-asm     — Assembler and disassembler
 crates/m6809-machine — CoCo 2 / Dragon 32 / MsBasic machines and chips
-                       (PIA, SAM, VDG, ACIA, AY-3-8910, SP0256, CTS256A/TMS7000)
+                       (PIA, SAM, VDG, ACIA, WD179x floppy controllers,
+                       AY-3-8910, SP0256, CTS256A/TMS7000)
 src-tauri/           — Tauri backend and commands
 src/                 — Svelte frontend
 ```

@@ -4,6 +4,8 @@ mod board_pia;
 mod board_sound;
 mod cassette;
 mod coco2;
+mod disk_controller;
+mod disk_image;
 mod dragon32;
 mod keyboard;
 mod machine_io;
@@ -19,6 +21,7 @@ mod speech_rom;
 mod tms7000;
 mod vdg;
 mod video;
+mod wd179x;
 
 use m6809_core::{Emulator, IoRegisterView, LoadConfig, MemoryIo};
 use serde::{Deserialize, Serialize};
@@ -28,6 +31,8 @@ pub use ay38910::{
 };
 pub use basic_rom::{firmware_info, FirmwareInfo, FirmwareRegion};
 pub use coco2::Coco2Machine;
+pub use disk_controller::{DiskStateDto, DriveStateDto};
+pub use disk_image::{DiskImage, ImageFormat};
 pub use dragon32::Dragon32Machine;
 pub use machine_io::MachineContainer;
 pub use mc6850::{AciaConfig, AciaTerminalDto, Acia6850};
@@ -372,19 +377,172 @@ pub fn cartridge_insert(
     autostart: bool,
 ) -> Option<CartridgeStateDto> {
     let state = machine_container(emu)?.cartridge_insert(name, data, autostart);
-    emu.reset();
+    cold_start(emu);
     state
 }
 
 /// Remove the cartridge and cold-start the machine.
 pub fn cartridge_eject(emu: &mut Emulator) -> Option<CartridgeStateDto> {
     let state = machine_container(emu)?.cartridge_eject();
-    emu.reset();
+    cold_start(emu);
     state
 }
 
 pub fn cartridge_state(emu: &Emulator) -> Option<CartridgeStateDto> {
     machine_container(emu)?.cartridge_state()
+}
+
+/// Reset the way switching the machine on does: BASIC initialises itself (and
+/// the ROM in the cartridge slot) instead of resuming at its warm start.
+fn cold_start(emu: &mut Emulator) {
+    /// `RSTFLG` of Color BASIC and Dragon BASIC: $55 = warm start.
+    const WARM_START_FLAG: usize = 0x0071;
+    emu.memory.ram[WARM_START_FLAG] = 0;
+    emu.reset();
+}
+
+// ---- floppy disks ----
+
+const NO_DISK_BOARD: &str = "This machine profile has no floppy disk controller";
+const NO_DISK: &str = "There is no disk in this drive";
+
+/// Emulated time after which BASIC waits for input following a cold start.
+const BASIC_READY_MS: u32 = 1_500;
+
+pub fn disk_state(emu: &Emulator) -> Option<DiskStateDto> {
+    let c = machine_container(emu)?;
+    let mut state = c.with_disk(|d| d.state())?;
+    state.hides_ay = c.disk_hides_ay();
+    Some(state)
+}
+
+fn disk_state_or_error(emu: &Emulator) -> Result<DiskStateDto, String> {
+    disk_state(emu).ok_or_else(|| NO_DISK_BOARD.to_string())
+}
+
+/// Plug the disk controller into the cartridge slot (replacing a ROM
+/// cartridge) or take it out, and cold-start the machine. The disks stay in
+/// their drives.
+pub fn disk_set_controller(emu: &mut Emulator, on: bool) -> Result<DiskStateDto, String> {
+    machine_container(emu)
+        .and_then(|c| c.plug_disk_controller(on))
+        .ok_or(NO_DISK_BOARD)?;
+    cold_start(emu);
+    disk_state_or_error(emu)
+}
+
+/// Put a disk into a drive. Without a controller this also plugs that in and
+/// cold-starts the machine.
+fn put_disk(emu: &mut Emulator, drive: usize, disk: DiskImage) -> Result<DiskStateDto, String> {
+    let state = disk_state_or_error(emu)?;
+    if drive >= state.drives.len() {
+        return Err(format!("There is no drive {drive}"));
+    }
+    machine_container(emu).and_then(|c| c.with_disk(|d| d.insert(drive, Some(disk))));
+    if state.controller {
+        disk_state_or_error(emu)
+    } else {
+        disk_set_controller(emu, true)
+    }
+}
+
+/// Insert a disk image file (JVC / DSK, VDK, DMK).
+pub fn disk_insert(
+    emu: &mut Emulator,
+    drive: usize,
+    name: String,
+    file: &[u8],
+) -> Result<DiskStateDto, String> {
+    put_disk(emu, drive, DiskImage::load(name, file)?)
+}
+
+/// Insert a new disk: formatted for Disk BASIC, or as it comes from the shop.
+pub fn disk_insert_blank(
+    emu: &mut Emulator,
+    drive: usize,
+    name: String,
+    formatted: bool,
+) -> Result<DiskStateDto, String> {
+    let disk = if formatted {
+        DiskImage::blank_formatted(name)
+    } else {
+        DiskImage::unformatted(name)
+    };
+    put_disk(emu, drive, disk)
+}
+
+pub fn disk_eject(emu: &Emulator, drive: usize) -> Result<DiskStateDto, String> {
+    machine_container(emu)
+        .and_then(|c| c.with_disk(|d| d.insert(drive, None)))
+        .ok_or(NO_DISK_BOARD)?;
+    disk_state_or_error(emu)
+}
+
+/// Run `f` on the disk in `drive`.
+fn with_disk<R>(
+    emu: &Emulator,
+    drive: usize,
+    f: impl FnOnce(&mut DiskImage) -> R,
+) -> Result<R, String> {
+    machine_container(emu)
+        .and_then(|c| c.with_disk(|d| d.disk_mut(drive).map(f)))
+        .ok_or(NO_DISK_BOARD)?
+        .ok_or_else(|| NO_DISK.to_string())
+}
+
+pub fn disk_write_protect(emu: &Emulator, drive: usize, on: bool) -> Result<DiskStateDto, String> {
+    with_disk(emu, drive, |d| d.write_protected = on)?;
+    disk_state_or_error(emu)
+}
+
+/// Contents of a disk as an image file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskExport {
+    pub file: Vec<u8>,
+    /// File type: the original one, or DMK if that cannot hold the disk.
+    pub format: String,
+    /// Pass it to [`disk_mark_saved`] once the file is written.
+    pub revision: u64,
+}
+
+pub fn disk_export(emu: &Emulator, drive: usize) -> Result<DiskExport, String> {
+    with_disk(emu, drive, |d| {
+        let (file, format) = d.export();
+        DiskExport {
+            file,
+            format: format.extension().to_string(),
+            revision: d.revision(),
+        }
+    })
+}
+
+/// The export with this `revision` is stored in a file.
+pub fn disk_mark_saved(
+    emu: &Emulator,
+    drive: usize,
+    revision: u64,
+) -> Result<DiskStateDto, String> {
+    with_disk(emu, drive, |d| d.mark_saved(revision))?;
+    disk_state_or_error(emu)
+}
+
+/// Start NitrOS-9 on the CoCo 2: fresh copies of the two disks that come with
+/// the emulator go into drives 0 and 1, the machine starts with the disk
+/// controller, and `DOS` boots drive 0.
+pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
+    if current_kind(emu) != MachineKind::Coco2 {
+        return Err("OS-9 needs the CoCo 2 profile".into());
+    }
+    let c = machine_container(emu).ok_or(NO_DISK_BOARD)?;
+    for (drive, id) in ["nitros9-1", "nitros9-2"].into_iter().enumerate() {
+        let disk = disk_controller::builtin_disk(id).ok_or("Built-in disk image is damaged")?;
+        c.with_disk(|d| d.insert(drive, Some(disk)));
+    }
+    let state = disk_set_controller(emu, true)?;
+    if let Some(c) = machine_container_mut(emu) {
+        c.type_later(BASIC_READY_MS, "DOS\n");
+    }
+    Ok(state)
 }
 
 /// Drive a control line of the bare-metal 6821 ("ca1" | "ca2" | "cb1" | "cb2").

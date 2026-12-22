@@ -14,6 +14,7 @@ export type IconName =
   | "close"
   | "file"
   | "save"
+  | "disk"
   | "folder-open"
   | "settings"
   | "cpu"

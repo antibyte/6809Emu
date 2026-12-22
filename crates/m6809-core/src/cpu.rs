@@ -76,6 +76,9 @@ pub struct Cpu {
     /// HD6309 TFM in progress (chunked to keep the UI responsive).
     #[serde(default)]
     pub tfm_pending: Option<TfmPending>,
+    /// Stopped by the /HALT line in an earlier step.
+    #[serde(default)]
+    pub halt_waiting: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -178,6 +181,7 @@ impl Cpu {
             cwai_waiting: false,
             lds_encountered: false,
             tfm_pending: None,
+            halt_waiting: false,
         }
     }
 
@@ -206,6 +210,7 @@ impl Cpu {
         self.cwai_waiting = false;
         self.lds_encountered = false;
         self.tfm_pending = None;
+        self.halt_waiting = false;
     }
 
     fn nmi_is_serviceable(&self) -> bool {
@@ -273,6 +278,21 @@ impl Cpu {
             opcode: 0,
             bytes: vec![],
             mnemonic: name.to_string(),
+            operands: "(wait)".into(),
+            trap: None,
+        }
+    }
+
+    /// One cycle with /HALT asserted: the buses are released, nothing runs.
+    pub(crate) fn halt_step(&mut self) -> StepResult {
+        self.total_cycles += 1;
+        StepResult {
+            cycles: 1,
+            pc_before: self.pc,
+            pc_after: self.pc,
+            opcode: 0,
+            bytes: vec![],
+            mnemonic: "HALT".into(),
             operands: "(wait)".into(),
             trap: None,
         }

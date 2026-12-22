@@ -1,5 +1,6 @@
 //! CoCo 2 / Dragon 32 peripherals behind the PIAs: 6-bit DAC and single-bit
-//! sound, joystick comparator, cassette, printer and ROM cartridge.
+//! sound, joystick comparator, cassette, printer and the cartridge slot with a
+//! ROM cartridge or the floppy disk controller.
 //!
 //! The board (`coco2.rs` / `dragon32.rs`) owns the PIAs and calls into this
 //! module: `tick` after every CPU step with the current PIA pin levels, and
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board_sound::{self, AnalogInputs, BoardSound};
 use crate::cassette::Cassette;
+use crate::disk_controller::DiskController;
 use crate::printer::Printer;
 
 /// Board flavour: the signal routing differs between CoCo and Dragon.
@@ -178,6 +180,9 @@ pub struct Peripherals {
     /// CART* level while an autostart cartridge toggles it with Q.
     #[serde(default)]
     cart_q: bool,
+    /// Created on first use; shares the slot with `cartridge`.
+    #[serde(default)]
+    disk: Option<DiskController>,
 }
 
 impl Peripherals {
@@ -191,6 +196,7 @@ impl Peripherals {
             printer: Printer::default(),
             cartridge: None,
             cart_q: false,
+            disk: None,
         }
     }
 
@@ -230,6 +236,10 @@ impl Peripherals {
             self.cart_q = !self.cart_q;
         }
 
+        if let Some(disk) = &mut self.disk {
+            disk.tick(cycles, clock);
+        }
+
         self.sound.set_level(board_sound::output_level(&AnalogInputs {
             dac: pins.dac(),
             tape: self.cassette.audio_level(),
@@ -254,10 +264,16 @@ impl Peripherals {
             // Shack printer's busy line); Dragon: BUSY low. Never busy here.
             pia1_pb0: false,
             pia1_ca1,
-            pia1_cb1: match &self.cartridge {
-                Some(c) if c.autostart => self.cart_q,
-                _ => true,
-            },
+            pia1_cb1: self.cart_line(),
+        }
+    }
+
+    /// CART* level (PIA1 CB1).
+    pub fn cart_line(&self) -> bool {
+        match (self.plugged_disk(), &self.cartridge) {
+            (Some(disk), _) => disk.cart_line(),
+            (None, Some(c)) if c.autostart => self.cart_q,
+            _ => true,
         }
     }
 
@@ -281,10 +297,13 @@ impl Peripherals {
         bits
     }
 
-    /// Hardware RESET (cassette motor off, cartridge stays inserted).
+    /// Hardware RESET (motors off, cartridge and disks stay inserted).
     pub fn reset(&mut self) {
         self.cassette.reset();
         self.printer.reset();
+        if let Some(disk) = &mut self.disk {
+            disk.reset();
+        }
     }
 
     /// Board sound at `AUDIO_SAMPLE_RATE` (mono, -1.0..1.0).
@@ -351,6 +370,9 @@ impl Peripherals {
             return self.cartridge_eject();
         }
         data.truncate(CARTRIDGE_MAX_BYTES);
+        if let Some(disk) = &mut self.disk {
+            disk.plugged = false;
+        }
         self.cartridge = Some(Cartridge {
             name,
             rom: data,
@@ -377,12 +399,40 @@ impl Peripherals {
         }
     }
 
-    /// Cartridge ROM byte at `addr` ($C000-$FEFF) when a cartridge is inserted.
+    /// The disk controller, plugged in or not.
+    pub fn disk_mut(&mut self) -> &mut DiskController {
+        let kind = self.kind;
+        self.disk.get_or_insert_with(|| DiskController::new(kind))
+    }
+
+    /// The disk controller while it sits in the cartridge slot.
+    pub fn plugged_disk(&self) -> Option<&DiskController> {
+        self.disk.as_ref().filter(|d| d.plugged)
+    }
+
+    /// The disk controller if it answers at the I/O address `addr`.
+    pub fn disk_at(&mut self, addr: u16) -> Option<&mut DiskController> {
+        self.disk.as_mut().filter(|d| d.handles(addr))
+    }
+
+    /// Put the disk controller into the cartridge slot (replacing a ROM
+    /// cartridge) or take it out. The disks stay in their drives.
+    pub fn plug_disk_controller(&mut self, on: bool) {
+        if on {
+            self.cartridge = None;
+        }
+        self.disk_mut().plugged = on;
+    }
+
+    /// ROM byte at `addr` ($C000-$FEFF) of whatever is in the cartridge slot.
     pub fn cartridge_read(&self, addr: u16) -> Option<u8> {
-        let cart = self.cartridge.as_ref()?;
         if !(CART_BASE..=CART_END).contains(&addr) {
             return None;
         }
+        if let Some(disk) = self.plugged_disk() {
+            return Some(disk.rom_read(addr));
+        }
+        let cart = self.cartridge.as_ref()?;
         // The ROM only decodes the address lines it needs: images smaller
         // than 16 KiB repeat; bytes past a non-power-of-two image read $FF.
         let offset = usize::from(addr - CART_BASE);

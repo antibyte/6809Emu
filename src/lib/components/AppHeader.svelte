@@ -67,6 +67,9 @@
     onSpeechToggle,
     speechBase,
     onSpeechBaseChange,
+    diskController = null,
+    onDiskControllerToggle = () => {},
+    onStartOs9 = () => {},
   }: {
     running: boolean;
     busy: boolean;
@@ -127,7 +130,19 @@
     onSpeechToggle: (enabled: boolean) => void;
     speechBase: number;
     onSpeechBaseChange: (v: number) => void;
+    /** Floppy controller plugged in; null on machines without one. */
+    diskController?: boolean | null;
+    onDiskControllerToggle?: (on: boolean) => void;
+    onStartOs9?: () => void;
   } = $props();
+
+  /** The list follows `machineKind`, so it stays put if the change is called off. */
+  function pickMachine(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const kind = select.value as MachineKind;
+    select.value = machineKind;
+    onMachineChange(kind);
+  }
 
   const themeLabel = $derived(
     $theme === "dark" ? $t("theme.dark") : $theme === "light" ? $t("theme.light") : $t("theme.highContrast"),
@@ -243,6 +258,10 @@
         <button class="menu-item" onclick={onLoadSession} disabled={busy}>
           <Icon name="folder-open" size={13} /> {$t("menu.loadSession")}
         </button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" onclick={onStartOs9} disabled={busy} title={$t("disks.startOs9Hint")}>
+          <Icon name="disk" size={13} /> {$t("disks.startOs9")}
+        </button>
       </Popover>
     </div>
 
@@ -255,7 +274,7 @@
           <div class="menu-label">{$t("machine.label")}</div>
           <label class="field">
             <span class="lk">{$t("setup.machine")}</span>
-            <select value={machineKind} disabled={running || machineChanging} onchange={(e) => onMachineChange((e.target as HTMLSelectElement).value as MachineKind)}>
+            <select value={machineKind} disabled={running || machineChanging} onchange={pickMachine}>
               {#each machineProfiles as profile}
                 <option value={profile.kind}>{profile.name}</option>
               {/each}
@@ -288,6 +307,12 @@
 
           <div class="menu-sep"></div>
           <div class="menu-label">{$t("setup.extras")}</div>
+          {#if diskController !== null}
+          <label class="field" title={$t("disks.controllerHint")}>
+            <span class="lk strong">{$t("setup.disks")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={diskController} disabled={running} onchange={(e) => onDiskControllerToggle((e.target as HTMLInputElement).checked)} />
+          </label>
+          {/if}
           <label class="field">
             <span class="lk strong">{$t("setup.acia")}</span>
             <input class="switch" type="checkbox" role="switch" checked={aciaEnabled} disabled={running} onchange={(e) => onAciaToggle((e.target as HTMLInputElement).checked)} />

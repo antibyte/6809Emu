@@ -428,3 +428,97 @@ fn hd6309_illegal_postbyte_aborts_instruction_and_traps() {
     let step = emu.step();
     assert_ne!(step.trap, Some(Trap::IllegalOpcode));
 }
+
+/// Device with a /HALT line: reading `$E000` asserts it for `wait` cycles, its
+/// release comes with an /NMI edge (like the last byte of a disk sector).
+#[derive(Debug, Clone, Default)]
+struct HaltDevice {
+    wait: u32,
+    left: Cell<u32>,
+    nmi: bool,
+}
+
+impl MemoryIo for HaltDevice {
+    fn kind_id(&self) -> &str {
+        "halt-test"
+    }
+    fn read(&self, addr: u16, _ram: &[u8; 0x10000]) -> Option<u8> {
+        (addr == 0xE000).then(|| {
+            // The read itself is over before time passes: one LDA extended.
+            self.left.set(self.wait + 5);
+            0x42
+        })
+    }
+    fn peek(&self, _addr: u16, _ram: &[u8; 0x10000]) -> Option<u8> {
+        None
+    }
+    fn write(&mut self, _addr: u16, _value: u8, _ram: &mut [u8; 0x10000]) -> IoWriteResult {
+        IoWriteResult::PassThrough
+    }
+    fn clone_box(&self) -> Box<dyn MemoryIo> {
+        Box::new(self.clone())
+    }
+    fn snapshot(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+    fn restore(&mut self, _snapshot: &serde_json::Value) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn io_registers(&self) -> Vec<IoRegisterView> {
+        Vec::new()
+    }
+    fn tick(&mut self, cycles: u32) {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(cycles));
+        self.nmi |= left > 0 && self.left.get() == 0;
+    }
+    fn poll_halt(&mut self) -> bool {
+        self.left.get() > 0
+    }
+    fn poll_nmi(&mut self) -> bool {
+        std::mem::take(&mut self.nmi)
+    }
+}
+
+#[test]
+fn halt_stops_after_the_instruction_that_follows_the_access() {
+    // LDA $E000; STA $2000; INCB   NMI handler at $0300.
+    let mut emu = emu_at(&[0xB6, 0xE0, 0x00, 0xB7, 0x20, 0x00, 0x5C]);
+    emu.memory.write16(0xFFFC, 0x0300);
+    emu.memory.io = Some(Box::new(HaltDevice {
+        wait: 100,
+        ..HaltDevice::default()
+    }));
+    assert_eq!(emu.step().cycles, 5, "the access itself is not stretched");
+    let r = emu.step();
+    assert_eq!(emu.memory.read8(0x2000), 0x42, "the byte is stored first");
+    assert_eq!(r.cycles, 100, "STA (5) + waiting until the line is released");
+    assert_eq!(emu.cpu.total_cycles, 105);
+    emu.step();
+    assert_eq!(emu.cpu.pc, 0x0300, "then the NMI");
+    assert_eq!(emu.cpu.b, 0, "INCB has not run");
+}
+
+#[test]
+fn a_long_halt_leaves_the_host_in_control() {
+    let mut emu = emu_at(&[0xB6, 0xE0, 0x00, 0x5C, 0x5C]);
+    emu.memory.io = Some(Box::new(HaltDevice {
+        wait: 1_000_000,
+        ..HaltDevice::default()
+    }));
+    emu.step();
+    emu.step();
+    assert_eq!(emu.cpu.b, 1);
+    for _ in 0..20 {
+        let r = emu.step();
+        assert!(r.cycles <= 2_001, "bounded");
+        assert_eq!(r.mnemonic, "HALT");
+    }
+    assert_eq!((emu.cpu.b, emu.cpu.pc), (1, 0x0104), "nothing ran meanwhile");
+    emu.reset();
+    assert!(!emu.cpu.halt_waiting);
+}

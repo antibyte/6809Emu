@@ -6,7 +6,9 @@ use m6809_core::{CpuState, CpuVariant, EmulatorSnapshot, LoadConfig, StepResult}
 use m6809_machine::{
     acia_send_input, apply_machine, ay_drain_audio, ay_set_port_input, board_drain_audio,
     cartridge_eject, cartridge_insert, cartridge_state, cassette_eject, cassette_insert,
-    cassette_rewind, cassette_state, cassette_take_recording, clear_acia_terminal,
+    cassette_rewind, cassette_state, cassette_take_recording, clear_acia_terminal, disk_eject,
+    disk_export, disk_insert, disk_insert_blank, disk_mark_saved, disk_set_controller,
+    disk_start_os9, disk_state, disk_write_protect, DiskStateDto,
     printer_take_output, set_pia_control_line, CartridgeStateDto, CassetteStateDto,
     get_acia_config, get_acia_terminal, get_ay_config, get_ay_state, get_pia_config, get_pia_state,
     get_speech_config, get_speech_state, list_machines, machine_clear_keys, machine_host_key_event,
@@ -1114,6 +1116,124 @@ pub fn machine_cartridge_state(
 ) -> Result<Option<CartridgeStateDto>, String> {
     let emu = state.emulator.lock().map_err(|e| e.to_string())?;
     Ok(cartridge_state(&emu))
+}
+
+// ---- floppy disks ----
+//
+// All of this also works while the machine runs. Plugging the controller in or
+// out restarts it; a running machine keeps running.
+
+fn with_emulator<R>(
+    state: &State<'_, Arc<AppState>>,
+    f: impl FnOnce(&mut m6809_core::Emulator) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut emu = state.emulator.lock().map_err(|e| e.to_string())?;
+    f(&mut emu)
+}
+
+/// Run `f`; if it plugs the disk controller in or out (and so restarts the
+/// machine), the trace of the old run goes.
+fn with_disk_restart(
+    state: &State<'_, Arc<AppState>>,
+    f: impl FnOnce(&mut m6809_core::Emulator) -> Result<DiskStateDto, String>,
+) -> Result<DiskStateDto, String> {
+    with_emulator(state, |emu| {
+        let before = disk_state(emu).is_some_and(|d| d.controller);
+        let result = f(emu)?;
+        if result.controller != before {
+            state.clear_trace();
+        }
+        Ok(result)
+    })
+}
+
+#[tauri::command]
+pub fn machine_disk_state(state: State<'_, Arc<AppState>>) -> Result<Option<DiskStateDto>, String> {
+    with_emulator(&state, |emu| Ok(disk_state(emu)))
+}
+
+#[tauri::command]
+pub fn machine_disk_controller(
+    on: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    with_disk_restart(&state, |emu| disk_set_controller(emu, on))
+}
+
+#[tauri::command]
+pub fn machine_disk_insert(
+    drive: usize,
+    name: String,
+    data_b64: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    let file = B64.decode(data_b64).map_err(|e| e.to_string())?;
+    with_disk_restart(&state, |emu| disk_insert(emu, drive, name, &file))
+}
+
+#[tauri::command]
+pub fn machine_disk_insert_blank(
+    drive: usize,
+    name: String,
+    formatted: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    with_disk_restart(&state, |emu| disk_insert_blank(emu, drive, name, formatted))
+}
+
+#[tauri::command]
+pub fn machine_disk_eject(
+    drive: usize,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    with_emulator(&state, |emu| disk_eject(emu, drive))
+}
+
+#[tauri::command]
+pub fn machine_disk_write_protect(
+    drive: usize,
+    on: bool,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    with_emulator(&state, |emu| disk_write_protect(emu, drive, on))
+}
+
+/// Image file of a disk: contents (Base64), file type and revision.
+#[derive(Debug, Clone, Serialize)]
+pub struct DiskFileDto {
+    pub data_b64: String,
+    pub format: String,
+    pub revision: u64,
+}
+
+#[tauri::command]
+pub fn machine_disk_export(
+    drive: usize,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskFileDto, String> {
+    let export = with_emulator(&state, |emu| disk_export(emu, drive))?;
+    Ok(DiskFileDto {
+        data_b64: B64.encode(export.file),
+        format: export.format,
+        revision: export.revision,
+    })
+}
+
+#[tauri::command]
+pub fn machine_disk_mark_saved(
+    drive: usize,
+    revision: u64,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DiskStateDto, String> {
+    with_emulator(&state, |emu| disk_mark_saved(emu, drive, revision))
+}
+
+/// Restart the CoCo 2 with the built-in NitrOS-9 disks and boot them.
+#[tauri::command]
+pub fn machine_start_os9(state: State<'_, Arc<AppState>>) -> Result<DiskStateDto, String> {
+    let result = with_emulator(&state, disk_start_os9)?;
+    state.clear_trace();
+    Ok(result)
 }
 
 /// Drive a control line of the bare-metal 6821 from the UI.
