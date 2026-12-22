@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import RegisterPanel from "./lib/components/RegisterPanel.svelte";
   import BreakpointList from "./lib/components/BreakpointList.svelte";
@@ -119,7 +119,7 @@ start   LDA  #$42
   let traceId = 0;
   let tickRaf = 0;
   let pendingTick: api.TickPayload | null = null;
-  let disasmBase = 0;
+  let disasmFocus = $state.raw<{ addr: number } | null>(null);
   let disasmRefreshing = false;
   let busyCount = $state(0);
   let busy = $derived(busyCount > 0);
@@ -292,30 +292,92 @@ start   LDA  #$42
 
   // ---- Derived panel visibility / stacks ----
 
+  let hasVideo = $derived(machineState.kind === "coco2" || machineState.kind === "dragon32");
+
+  /** Smallest useful height (px) of a panel that shares the free space. */
+  const SIDEBAR_MIN: Record<SidebarSection, number> = {
+    registers: 0,
+    io: 112,
+    breakpoints: 90,
+    watchpoints: 90,
+    pia: 220,
+    ay: 220,
+    speech: 220,
+    peripherals: 220,
+  };
+
+  type SidebarItem = {
+    id: SidebarSection;
+    share: number;
+    collapsed: boolean;
+    /** As tall as its content: the register block and lists without entries. */
+    auto: boolean;
+    /** Nearest panel above that shares the free space (partner of the splitter). */
+    above: SidebarSection | null;
+  };
+
   let sidebarItems = $derived.by(() => {
-    const items: { id: SidebarSection; share: number; collapsed: boolean }[] = [];
-    if ($layout.visible.registers)
-      items.push({ id: "registers", share: $layout.sizes.sidebarRows.registers, collapsed: $layout.collapsed.registers });
-    if ($layout.visible.io)
-      items.push({ id: "io", share: $layout.sizes.sidebarRows.io, collapsed: $layout.collapsed.io });
-    if ($layout.visible.breakpoints)
-      items.push({ id: "breakpoints", share: $layout.sizes.sidebarRows.breakpoints, collapsed: $layout.collapsed.breakpoints });
-    if ($layout.visible.watchpoints)
-      items.push({ id: "watchpoints", share: $layout.sizes.sidebarRows.watchpoints, collapsed: $layout.collapsed.watchpoints });
-    if ($layout.visible.pia)
-      items.push({ id: "pia", share: $layout.sizes.sidebarRows.pia, collapsed: $layout.collapsed.pia });
-    if ($layout.visible.ay && ayEnabled)
-      items.push({ id: "ay", share: $layout.sizes.sidebarRows.ay, collapsed: $layout.collapsed.ay });
-    if ($layout.visible.speech && speechEnabled)
-      items.push({ id: "speech", share: $layout.sizes.sidebarRows.speech, collapsed: $layout.collapsed.speech });
-    if ($layout.visible.peripherals && hasVideo)
-      items.push({
-        id: "peripherals",
-        share: $layout.sizes.sidebarRows.peripherals,
-        collapsed: $layout.collapsed.peripherals,
-      });
+    const visible = $layout.visible;
+    const auto: Partial<Record<SidebarSection, boolean>> = {
+      registers: true,
+      io: machineState.io_registers.length === 0,
+      breakpoints: breakpoints.size === 0,
+      watchpoints: watchpoints.size === 0,
+    };
+    const shown: Record<SidebarSection, boolean> = {
+      registers: visible.registers,
+      io: visible.io,
+      breakpoints: visible.breakpoints,
+      watchpoints: visible.watchpoints,
+      pia: visible.pia && piaEnabled,
+      ay: visible.ay && ayEnabled,
+      speech: visible.speech && speechEnabled,
+      peripherals: visible.peripherals && hasVideo,
+    };
+    const items: SidebarItem[] = [];
+    let above: SidebarSection | null = null;
+    for (const id of Object.keys(shown) as SidebarSection[]) {
+      if (!shown[id]) continue;
+      const item: SidebarItem = {
+        id,
+        share: $layout.sizes.sidebarRows[id],
+        collapsed: $layout.collapsed[id],
+        auto: auto[id] ?? false,
+        above: null,
+      };
+      if (!item.collapsed && !item.auto) {
+        item.above = above;
+        above = id;
+      }
+      items.push(item);
+    }
     return items;
   });
+  /** With no sharing panel left, the last open one takes the free space. */
+  let sidebarFiller = $derived(
+    sidebarItems.some((x) => !x.collapsed && !x.auto)
+      ? null
+      : (sidebarItems.filter((x) => !x.collapsed).at(-1)?.id ?? null),
+  );
+
+  // A panel that was just switched on may sit below the fold of the sidebar.
+  let sidebarSeen: Set<SidebarSection> | null = null;
+  $effect(() => {
+    const ids = sidebarItems.map((x) => x.id);
+    const added = sidebarSeen ? ids.find((id) => !sidebarSeen!.has(id)) : undefined;
+    sidebarSeen = new Set(ids);
+    if (added) {
+      void tick().then(() =>
+        sidebarEl?.querySelector(`[data-panel="${added}"]`)?.scrollIntoView({ block: "nearest" }),
+      );
+    }
+  });
+
+  function sidebarStyle(item: SidebarItem): string {
+    if (item.collapsed) return "flex: 0 0 auto";
+    if (item.auto) return item.id === sidebarFiller ? "flex: 1 0 auto" : "flex: 0 0 auto";
+    return `flex: ${item.share} 1 0; min-height: ${SIDEBAR_MIN[item.id]}px`;
+  }
   let sidebarVisible = $derived(sidebarItems.length > 0);
 
   let bottomItems = $derived.by(() => {
@@ -327,7 +389,6 @@ start   LDA  #$42
   });
   let bottomVisible = $derived(bottomItems.length > 0);
 
-  let hasVideo = $derived(machineState.kind === "coco2" || machineState.kind === "dragon32");
   let videoDockedVisible = $derived(
     $layout.visible.video && $layout.videoDocked && hasVideo
   );
@@ -341,9 +402,10 @@ start   LDA  #$42
     [
       { id: "disasm", label: $t("disasm.title"), show: $layout.visible.disasm },
       { id: "asm", label: $t("asm.title"), show: $layout.visible.asm },
+      { id: "video", label: $t("machine.videoTitle"), show: videoDockedVisible },
       { id: "registers", label: $t("registers.title"), show: $layout.visible.registers },
       { id: "io", label: $t("machine.ioTitle"), show: $layout.visible.io },
-      { id: "pia", label: $t("pia.title"), show: $layout.visible.pia && piaState !== null },
+      { id: "pia", label: $t("pia.title"), show: $layout.visible.pia && (machineState.pia?.enabled ?? false) },
       { id: "ay", label: $t("ay.title"), show: $layout.visible.ay && ayState !== null },
       { id: "speech", label: $t("speech.title"), show: $layout.visible.speech && speechState !== null },
       { id: "peripherals", label: $t("peripherals.title"), show: $layout.visible.peripherals && hasVideo },
@@ -624,16 +686,47 @@ start   LDA  #$42
     await refreshSpeechState();
   }
 
-  async function refreshDisasm() {
-    if (!cpu) return;
-    const start = Math.max(0, cpu.pc - 32) & 0xfff0;
-    disasmBase = start;
-    disasmLines = await api.disassembleRange(start, 96);
+  /** Bytes decoded in front of the address as context, and length of the window. */
+  const DISASM_CONTEXT = 12;
+  const DISASM_WINDOW = 96;
+
+  /**
+   * Disassembles a window that contains `addr` as the start of an instruction. Decoding from an
+   * arbitrary address can step over `addr`, so start addresses are tried until one lands on it.
+   */
+  async function disassembleAround(addr: number): Promise<DisasmLine[]> {
+    const decode = (start: number) =>
+      api.disassembleRange(start, Math.min(DISASM_WINDOW, 0x10000 - start));
+    for (let back = Math.min(DISASM_CONTEXT, addr); back > 0; back--) {
+      const lines = await decode(addr - back);
+      const at = lines.findIndex((line) => line.address === addr);
+      if (at < 0) continue;
+      // Zeroed memory in front of a program is not code.
+      const blank = lines.slice(0, at).every((line) => line.bytes.every((byte) => byte === 0));
+      return blank ? lines.slice(at) : lines;
+    }
+    return decode(addr);
+  }
+
+  async function showDisasm(addr: number) {
+    disasmLines = await disassembleAround(addr);
     syncBreakpointTextsFromDisasm();
   }
 
+  async function refreshDisasm() {
+    if (cpu) await showDisasm(cpu.pc);
+  }
+
   function pcInDisasmRange(pc: number) {
-    return pc >= disasmBase && pc < disasmBase + 96;
+    return disasmLines.some((line) => line.address === pc);
+  }
+
+  /** Bring the current PC back into view after looking elsewhere. */
+  async function handleShowPc() {
+    if (!cpu) return;
+    const { pc } = cpu;
+    if (!pcInDisasmRange(pc)) await showDisasm(pc);
+    disasmFocus = { addr: pc };
   }
 
   function applyTick(payload: api.TickPayload) {
@@ -674,10 +767,7 @@ start   LDA  #$42
     if (pcInDisasmRange(pc) || disasmRefreshing) return;
     disasmRefreshing = true;
     try {
-      const start = Math.max(0, pc - 32) & 0xfff0;
-      disasmBase = start;
-      disasmLines = await api.disassembleRange(start, 96);
-      syncBreakpointTextsFromDisasm();
+      await showDisasm(pc);
     } finally {
       disasmRefreshing = false;
     }
@@ -689,6 +779,29 @@ start   LDA  #$42
     if (memoryAddr !== aligned) {
       memoryAddr = aligned;
       await refreshMemory();
+    }
+  }
+
+  // Memory and I/O values stay live while the program runs, a few times per second.
+  const LIVE_VIEW_MS = 250;
+  let liveViewAt = 0;
+  let liveViewBusy = false;
+
+  async function maybeRefreshViewsOnTick() {
+    const now = performance.now();
+    if (liveViewBusy || now - liveViewAt < LIVE_VIEW_MS) return;
+    liveViewBusy = true;
+    liveViewAt = now;
+    try {
+      if ($layout.visible.memory) await refreshMemory();
+      if ($layout.visible.io && !$layout.collapsed.io && machineState.io_registers.length > 0) {
+        const { kind, io_registers } = await api.getMachineState();
+        if (kind === machineState.kind) machineState = { ...machineState, io_registers };
+      }
+    } catch {
+      /* the next tick tries again */
+    } finally {
+      liveViewBusy = false;
     }
   }
 
@@ -1105,6 +1218,7 @@ start   LDA  #$42
         appliedLoadAddr = loadAddr;
         appliedResetPc = resetPc;
         machineState = result.machine;
+        setPanel("video", hasVideo);
         await api.clearTrace();
         trace = [];
         await refresh();
@@ -1116,9 +1230,8 @@ start   LDA  #$42
   }
 
   async function handleBreakpointGoto(addr: number) {
-    disasmBase = Math.max(0, addr - 32) & 0xfff0;
-    disasmLines = await api.disassembleRange(disasmBase, 96);
-    syncBreakpointTextsFromDisasm();
+    if (!pcInDisasmRange(addr)) await showDisasm(addr);
+    disasmFocus = { addr };
     memoryAddr = addr & 0xfff0;
     await refreshMemory();
   }
@@ -1230,10 +1343,9 @@ start   LDA  #$42
         appliedResetPc = resetPc;
         machineState = result.machine;
         aciaEnabled = machineState.acia.enabled;
-        if (kind === "bare" || kind === "ms_basic") {
-          showVideoModal = false;
-          setPanel("video", false);
-        }
+        // A machine with a screen shows it; the others have none.
+        setPanel("video", kind === "coco2" || kind === "dragon32");
+        if (kind === "bare" || kind === "ms_basic") showVideoModal = false;
         if (kind === "ms_basic") {
           setPanel("terminal", true);
         }
@@ -1261,6 +1373,7 @@ start   LDA  #$42
       return;
     }
     togglePanel("video");
+    if (compactLayout && getLayout().visible.video) activeMainTab = "video";
   }
 
   function handleVideoFullscreen() {
@@ -1401,13 +1514,24 @@ start   LDA  #$42
     if (activeResize.kind === "group") {
       const el = activeResize.group === "bottom" ? bottomPanelsEl : sidebarEl;
       if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const total = activeResize.axis === "x" ? rect.width : rect.height;
-      if (total <= 0) return;
-      const delta = activeResize.axis === "x" ? event.clientX - lastPointer.x : event.clientY - lastPointer.y;
-      lastPointer = { x: event.clientX, y: event.clientY };
-      const deltaPct = (delta / total) * 100;
-      redistribute(activeResize.group, activeResize.a, activeResize.b, deltaPct);
+      const { group, a, b, axis } = activeResize;
+      const size = (id: string) => {
+        const rect = el.querySelector(`[data-panel="${id}"]`)?.getBoundingClientRect();
+        return rect ? (axis === "x" ? rect.width : rect.height) : 0;
+      };
+      const pixels = size(a) + size(b);
+      if (pixels <= 0) return;
+      let delta = axis === "x" ? event.clientX - lastPointer.x : event.clientY - lastPointer.y;
+      if (group === "sidebarRows") {
+        // Stop at the minimum heights, otherwise the shares drift on without any visible effect.
+        const shrinkA = Math.max(0, size(a) - SIDEBAR_MIN[a as SidebarSection]);
+        const shrinkB = Math.max(0, size(b) - SIDEBAR_MIN[b as SidebarSection]);
+        delta = clamp(delta, -shrinkA, shrinkB);
+      }
+      lastPointer = axis === "x" ? { x: lastPointer.x + delta, y: 0 } : { x: 0, y: lastPointer.y + delta };
+      // The two panels keep their common share; convert the pointer travel into it.
+      const shares = getLayout().sizes[group] as Record<string, number>;
+      redistribute(group, a, b, (delta / pixels) * (shares[a] + shares[b]));
     } else {
       applyResize(activeResize, event.clientX, event.clientY);
     }
@@ -1565,11 +1689,12 @@ start   LDA  #$42
           tickRaf = requestAnimationFrame(() => {
             tickRaf = 0;
             if (pendingTick) {
-              const tick = pendingTick;
-              applyTick(tick);
+              const payload = pendingTick;
+              applyTick(payload);
               pendingTick = null;
-              void maybeRefreshDisasmOnTick(tick.cpu.pc);
-              void maybeFollowMemory(tick.cpu.pc);
+              void maybeRefreshDisasmOnTick(payload.cpu.pc);
+              void maybeFollowMemory(payload.cpu.pc);
+              void maybeRefreshViewsOnTick();
               void maybeRefreshPiaOnTick();
               void maybeRefreshAyOnTick();
               void maybeRefreshSpeechOnTick();
@@ -1705,23 +1830,27 @@ start   LDA  #$42
 
       {#if !compactLayout && sidebarVisible}
         <aside class="sidebar" bind:this={sidebarEl}>
-          {#each sidebarItems as item, i}
-            {#if i > 0 && !sidebarItems[i - 1].collapsed && !item.collapsed}
+          {#each sidebarItems as item, i (item.id)}
+            {#if item.above}
+              {@const op = { kind: "group", group: "sidebarRows", a: item.above, b: item.id, axis: "y" } as const}
               <Splitter
                 orientation="horizontal"
                 label={$t("layout.resizeSidebar")}
                 valueNow={item.share}
                 valueMin={8}
                 valueMax={80}
-                active={activeResize?.kind === "group" && activeResize.group === "sidebarRows"}
-                onPointerDown={(e) => startResize({ kind: "group", group: "sidebarRows", a: sidebarItems[i - 1].id, b: item.id, axis: "y" }, e)}
-                onKeydown={(e) => handleSplitterKeydown({ kind: "group", group: "sidebarRows", a: sidebarItems[i - 1].id, b: item.id, axis: "y" }, e)}
+                active={activeResize?.kind === "group" && activeResize.group === "sidebarRows" && activeResize.b === item.id}
+                onPointerDown={(e) => startResize(op, e)}
+                onKeydown={(e) => handleSplitterKeydown(op, e)}
               />
+            {:else if i > 0}
+              <div class="side-gap"></div>
             {/if}
             <section
               class="side-section"
               class:collapsed={item.collapsed}
-              style={item.collapsed ? "flex: 0 0 auto" : `flex: ${item.share} 1 0`}
+              data-panel={item.id}
+              style={sidebarStyle(item)}
             >
               {#if item.id === "registers"}
                 <RegisterPanel
@@ -1817,6 +1946,8 @@ start   LDA  #$42
             pc={cpu?.pc ?? 0}
             {running}
             {breakpoints}
+            focus={disasmFocus}
+            onShowPc={() => void handleShowPc()}
             onToggleBreakpoint={handleToggleBreakpoint}
             onSetPc={handleSetPc}
             onRunTo={handleRunTo}
@@ -1849,17 +1980,19 @@ start   LDA  #$42
       </div>
 
       {#if videoDockedVisible}
-        <Splitter
-          orientation="vertical"
-          label={$t("machine.videoTitle")}
-          valueNow={$layout.sizes.videoPx}
-          valueMin={LAYOUT_LIMITS.videoMinPx}
-          valueMax={LAYOUT_LIMITS.videoMaxPx}
-          active={activeResize?.kind === "center-video"}
-          onPointerDown={(e) => startResize({ kind: "center-video" }, e)}
-          onKeydown={(e) => handleSplitterKeydown({ kind: "center-video" }, e)}
-        />
-        <section class="video-dock">
+        {#if !compactLayout}
+          <Splitter
+            orientation="vertical"
+            label={$t("layout.resizeVideo")}
+            valueNow={$layout.sizes.videoPx}
+            valueMin={LAYOUT_LIMITS.videoMinPx}
+            valueMax={LAYOUT_LIMITS.videoMaxPx}
+            active={activeResize?.kind === "center-video"}
+            onPointerDown={(e) => startResize({ kind: "center-video" }, e)}
+            onKeydown={(e) => handleSplitterKeydown({ kind: "center-video" }, e)}
+          />
+        {/if}
+        <section class="video-dock" class:tab-hidden={compactLayout && activeMainTab !== "video"}>
           <VideoPanel
             frame={videoFrame}
             keyboardEnabled={hasVideo}
@@ -1951,12 +2084,12 @@ start   LDA  #$42
                 valueNow={item.share}
                 valueMin={8}
                 valueMax={80}
-                active={activeResize?.kind === "group" && activeResize.group === "bottom"}
+                active={activeResize?.kind === "group" && activeResize.group === "bottom" && activeResize.b === item.id}
                 onPointerDown={(e) => startResize({ kind: "group", group: "bottom", a: bottomItems[i - 1].id, b: item.id, axis: "x" }, e)}
                 onKeydown={(e) => handleSplitterKeydown({ kind: "group", group: "bottom", a: bottomItems[i - 1].id, b: item.id, axis: "x" }, e)}
               />
             {/if}
-            <section class="bottom-cell" style={`flex: ${item.share} 1 0`}>
+            <section class="bottom-cell" data-panel={item.id} style={`flex: ${item.share} 1 0`}>
               {#if item.id === "memory"}
                 <MemoryView
                   address={memoryAddr}
@@ -2063,7 +2196,6 @@ start   LDA  #$42
     speedIndex={runSpeedIndex}
     speedPresets={api.RUN_SPEED_PRESETS}
     onSpeedChange={handleSpeedChange}
-    onOpenShortcuts={() => (showShortcuts = true)}
   />
 </div>
 
@@ -2145,7 +2277,12 @@ start   LDA  #$42
     gap: 0;
     min-height: 0;
     min-width: 0;
-    overflow: hidden;
+    overflow: hidden auto;
+  }
+
+  .side-gap {
+    flex: none;
+    height: 8px;
   }
 
   .side-section {
@@ -2155,12 +2292,18 @@ start   LDA  #$42
     flex-direction: column;
   }
 
-  .side-section + .side-section {
-    margin-top: 0;
+  /* The registers stay in view while the panels below them scroll. */
+  .side-section[data-panel="registers"] {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--bg-0);
+    border-radius: var(--radius);
   }
 
   .side-section :global(.panel) {
-    height: 100%;
+    flex: 1;
+    height: auto;
     min-height: 0;
   }
 
@@ -2210,17 +2353,22 @@ start   LDA  #$42
 
   .workspace.compact {
     display: flex;
-    flex: 1;
+    flex: 3 1 0;
     flex-direction: column;
     min-height: 0;
     gap: 6px;
   }
 
   .workspace.compact .main-columns,
+  .workspace.compact .video-dock,
   .workspace.compact .compact-panel {
     flex: 1;
     min-height: 0;
     padding: 0;
+  }
+
+  .workspace.compact .video-dock {
+    min-width: 0;
   }
 
   .workspace.compact .main-columns {
@@ -2264,6 +2412,10 @@ start   LDA  #$42
 
   .bottom-cell + .bottom-cell {
     padding-left: 0;
+  }
+
+  .bottom.compact {
+    flex: 2 1 0;
   }
 
   .bottom.compact .bottom-panels {

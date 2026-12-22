@@ -21,15 +21,8 @@
     onClose?: () => void;
   } = $props();
 
-  // Newest first; show delta cycles vs the previous (older) entry.
-  const reversed = $derived([...entries].reverse());
-  const rows = $derived(
-    reversed.map((entry, i) => {
-      const older = reversed[i + 1];
-      const delta = older != null ? entry.cycles - older.cycles : null;
-      return { entry, delta, isNew: i === 0 };
-    }),
-  );
+  /** Newest first. */
+  const rows = $derived([...entries].reverse());
 </script>
 
 <div class="panel trace-panel panel-primary">
@@ -48,8 +41,8 @@
           <option value={200}>200</option>
         </select>
       </label>
-      <button class="ghost icon-btn" onclick={onClear} title={$t("trace.clear")} aria-label={$t("trace.clear")}>
-        <Icon name="reset" size={12} />
+      <button class="hdr-btn" onclick={onClear} disabled={rows.length === 0} title={$t("trace.clear")} aria-label={$t("trace.clear")}>
+        <Icon name="clear" size={13} />
       </button>
       {#if onClose}
         <button class="hdr-btn" onclick={onClose} title={$t("panels.close")} aria-label={$t("panels.close")}>
@@ -64,23 +57,17 @@
     {:else}
       <div class="row header">
         <span class="pc-h">{$t("status.pc")}</span>
-        <span class="insn-h">{$t("disasm.title")}</span>
-        <span class="cyc-h" title={$t("trace.cycles")}>±{$t("trace.cycles")}</span>
+        <span class="insn-h">{$t("trace.instruction")}</span>
+        <span class="cyc-h">{$t("trace.cycles")}</span>
       </div>
-      {#each rows as row (row.entry.id)}
-        <button class="trace-entry" class:new={row.isNew} onclick={() => onNavigate(row.entry.pc_before)}>
-          <span class="pc mono">{fmtAddr(row.entry.pc_before)}</span>
+      {#each rows as entry, i (entry.id)}
+        <button class="trace-entry" class:new={i === 0} onclick={() => onNavigate(entry.pc_before)} title={$t("trace.navigate")}>
+          <span class="pc mono">{fmtAddr(entry.pc_before)}</span>
           <span class="insn mono">
-            <span class="m">{row.entry.mnemonic}</span>
-            {#if row.entry.operands}<span class="op"> {row.entry.operands}</span>{/if}
+            <span class="m">{entry.mnemonic}</span>
+            {#if entry.operands}<span class="op"> {entry.operands}</span>{/if}
           </span>
-          <span class="cycles mono" title={row.entry.cycles + "c"}>
-            {#if row.delta != null}
-              <span class="delta">+{row.delta}</span>
-            {:else}
-              <span class="delta dim">—</span>
-            {/if}
-          </span>
+          <span class="cycles mono">{entry.cycles}</span>
         </button>
       {/each}
     {/if}
@@ -104,18 +91,15 @@
   .depth-label {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 10px;
+    gap: 6px;
+    font-size: 11px;
     font-weight: 400;
     color: var(--text-dim);
   }
 
   .depth-label select {
-    padding: 2px 4px;
-    font-size: 10px;
-    background: var(--bg-0);
-    border: 1px solid var(--border);
-    color: var(--text);
+    padding: 2px 22px 2px 7px;
+    font-size: 11px;
     border-radius: 4px;
   }
 
@@ -127,6 +111,10 @@
   }
 
   .row.header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-1);
     display: grid;
     grid-template-columns: 54px 1fr 52px;
     gap: 8px;
@@ -195,15 +183,6 @@
   .cycles {
     text-align: right;
     color: var(--amber);
-    font-size: 10.5px;
-  }
-
-  .delta {
-    color: var(--text-faint);
-    font-size: 10px;
-  }
-
-  .delta.dim {
-    opacity: 0.5;
+    font-size: 11px;
   }
 </style>

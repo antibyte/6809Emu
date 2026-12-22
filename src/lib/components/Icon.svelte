@@ -25,8 +25,30 @@
   {:else if name === "step"}
     <path d="M3 2.5v11l7-5.5zm8 0v11h2V2.5z" />
   {:else if name === "reset"}
-    <path d="M8 2a6 6 0 1 0 5.2 9H10l3-3 3 3h-3.2A8 8 0 1 1 8 0z" />
-  {:else if name === "import" || name === "file"}
+    <path d="M3 8a5 5 0 1 0 1.6-3.7M4.4 1.6v3.1h3.1" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === "rewind"}
+    <path d="M8 3v10L1.5 8zM14.5 3v10L8 8z" />
+  {:else if name === "help"}
+    <circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M6.2 6.3a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.8.6-.8 1.2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" />
+    <circle cx="8" cy="11.3" r="0.8" />
+  {:else if name === "info"}
+    <circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M8 7.3v3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+    <circle cx="8" cy="4.9" r="0.9" />
+  {:else if name === "sound"}
+    <path d="M2 6v4h2.6L8 13V3L4.6 6z" />
+    <path d="M10.3 5.8a3 3 0 0 1 0 4.4M12.3 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" />
+  {:else if name === "muted"}
+    <path d="M2 6v4h2.6L8 13V3L4.6 6z" />
+    <path d="M10.5 6l4 4M14.5 6l-4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" />
+  {:else if name === "target"}
+    <circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+    <circle cx="8" cy="8" r="1.1" />
+  {:else if name === "file"}
+    <path d="M4 1.8h5l3.2 3.2v9.2H4zM9 1.8V5h3.2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === "import"}
     <path d="M8 1v9M4 7l4 4 4-4M2 13h12v2H2z" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === "export"}
     <path d="M8 11V2M4 6l4-4 4 4M2 13h12v2H2z" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
@@ -35,8 +57,9 @@
   {:else if name === "folder-open"}
     <path d="M1 3h5l2 2h7v9H1V3zm1 2v8h12l-2-4 2-4H2z" fill-rule="evenodd" />
   {:else if name === "settings"}
-    <path d="M8 5.5A2.5 2.5 0 1 0 8 10.5 2.5 2.5 0 0 0 8 5.5zm0 1.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" fill-rule="evenodd" />
-    <path d="M8 1l.7 1.8 1.9-.4.4 1.9 1.8.7-.9 1.7.9 1.7-1.8.7-.4 1.9-1.9-.4L8 15l-.7-1.8-1.9.4-.4-1.9-1.8-.7.9-1.7-.9-1.7 1.8-.7.4-1.9 1.9.4L8 1z" fill="none" stroke="currentColor" stroke-width="0.7" />
+    <path d="M1.5 4.5h6M11.5 4.5h3M1.5 11.5h3M8.5 11.5h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+    <circle cx="9.5" cy="4.5" r="2" fill="none" stroke="currentColor" stroke-width="1.3" />
+    <circle cx="6.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.3" />
   {:else if name === "close"}
     <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" />
   {:else if name === "cpu" || name === "chip"}
@@ -86,8 +109,8 @@
     <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" />
     <path d="M5 5v6M8 5v6M11 5v6" stroke="currentColor" stroke-width="1" stroke-linecap="round" />
   {:else if name === "theme"}
-    <path d="M8 1.5A6.5 6.5 0 1 0 14.5 8c0-.3 0-.6-.05-.9A4 4 0 0 1 8.9 1.55 6.5 6.5 0 0 0 8 1.5z" />
-    <path d="M10.5 3a2 2 0 0 0 2 2" fill="none" stroke="currentColor" stroke-width="0.8" />
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.2" />
+    <path d="M8 2a6 6 0 0 1 0 12z" />
   {:else if name === "globe"}
     <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2" />
     <path d="M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13" fill="none" stroke="currentColor" stroke-width="1" />
@@ -96,6 +119,10 @@
     <path d="M3 7h1M5.5 7h1M8 7h1M10.5 7h1M13 7h0M4 9h8" stroke="currentColor" stroke-width="1" stroke-linecap="round" />
   {:else if name === "chevron-down"}
     <path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === "chevron-left"}
+    <path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === "chevron-right"}
+    <path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === "arrow-right"}
     <path d="M3 8h9M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
   {:else if name === "external"}
@@ -117,7 +144,7 @@
     <rect x="2" y="9" width="5" height="5" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.2" />
     <rect x="9" y="9" width="5" height="5" rx="0.8" />
   {:else if name === "clear"}
-    <path d="M3 6h10M5 6v6a1 1 0 001 1h4a1 1 0 001-1V6M8 3v3M6 3h4" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M2.5 4.2h11M6 4.2V2.4h4v1.8M4 4.2l.7 9.4h6.6l.7-9.4M6.7 6.8v4.2M9.3 6.8v4.2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
   {/if}
 </svg>
 
@@ -125,7 +152,6 @@
   .icon {
     display: inline-block;
     vertical-align: -2px;
-    margin-right: 4px;
     flex-shrink: 0;
   }
 </style>

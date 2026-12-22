@@ -140,7 +140,7 @@
         title={muted ? $t("ay.audioOn") : $t("ay.audioMute")}
         aria-label={muted ? $t("ay.audioOn") : $t("ay.audioMute")}
       >
-        <Icon name={muted ? "view" : "registers"} size={13} />
+        <Icon name={muted ? "muted" : "sound"} size={13} />
       </button>
       {#if onClose}
         <button class="hdr-btn" onclick={onClose} title={$t("panels.close")} aria-label={$t("panels.close")}>
@@ -316,7 +316,7 @@
     color: var(--text-faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
   }
 
@@ -373,7 +373,7 @@
 
   .port-dir {
     font-family: var(--font-mono);
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
     color: var(--accent);
     background: var(--accent-soft);

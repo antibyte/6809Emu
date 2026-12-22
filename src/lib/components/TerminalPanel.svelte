@@ -144,7 +144,7 @@
 
 <div class="panel terminal-panel panel-primary">
   <div class="panel-header">
-    <span class="ph-title"><span class="accent-dot"></span>{$t("acia.title")}<span class="base mono">{fmtAddr(baseAddr)}</span></span>
+    <span class="ph-title"><span class="accent-dot"></span><span class="name">{$t("acia.title")}</span><span class="base mono">{fmtAddr(baseAddr)}</span></span>
     <div class="ph-actions">
       <label class="caps-toggle status mono" class:on={capsLock} title={$t("acia.capsHint")}>
         <input type="checkbox" bind:checked={capsLock} aria-label={$t("acia.caps")} />
@@ -193,6 +193,9 @@
         onfocus={() => (focused = true)}
         onblur={() => (focused = false)}
       ></textarea>
+      {#if !focused}
+        <span class="type-hint">{$t("machine.kbdHint")}</span>
+      {/if}
       <div class="scanlines" aria-hidden="true"></div>
       <div class="crt-glow" aria-hidden="true"></div>
     </div>
@@ -205,12 +208,25 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    container-type: inline-size;
   }
 
-  .ph-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  .ph-title .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Narrow panel: drop the line status first, then the base address. */
+  @container (max-width: 420px) {
+    span.status {
+      display: none;
+    }
+  }
+
+  @container (max-width: 300px) {
+    .base {
+      display: none;
+    }
   }
 
   .base {
@@ -226,7 +242,7 @@
   }
 
   .status {
-    font-size: 9.5px;
+    font-size: 10px;
     padding: 2px 6px;
     border-radius: 3px;
     border: 1px solid var(--border);
@@ -249,8 +265,23 @@
   }
 
   .caps-toggle input {
-    margin: 0;
-    accent-color: var(--accent);
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background-size: 9px 9px;
+  }
+
+  .type-hint {
+    position: absolute;
+    right: 10px;
+    bottom: 8px;
+    z-index: 4;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--crt-phosphor);
+    font-size: 11px;
+    pointer-events: none;
   }
 
   .panel-body {

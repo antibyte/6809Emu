@@ -83,7 +83,7 @@
         title={muted ? $t("speech.audioOn") : $t("speech.audioMute")}
         aria-label={muted ? $t("speech.audioOn") : $t("speech.audioMute")}
       >
-        <Icon name={muted ? "view" : "registers"} size={13} />
+        <Icon name={muted ? "muted" : "sound"} size={13} />
       </button>
       {#if onClose}
         <button class="hdr-btn" onclick={onClose} title={$t("panels.close")} aria-label={$t("panels.close")}>
@@ -252,7 +252,7 @@
     color: var(--text-faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
   }
 
@@ -284,7 +284,7 @@
 
   .cts-dir {
     font-family: var(--font-mono);
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
     color: var(--accent);
     background: var(--accent-soft);
@@ -380,7 +380,7 @@
 
   .hint {
     color: var(--text-faint);
-    font-size: 9.5px;
+    font-size: 10px;
     line-height: 1.4;
   }
 

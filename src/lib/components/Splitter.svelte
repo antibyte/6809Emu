@@ -71,37 +71,51 @@
   .splitter::before {
     content: "";
     position: absolute;
-    background: var(--border);
+    background: var(--border-strong);
     transition:
       background 0.15s,
-      box-shadow 0.15s;
+      inset 0.15s;
   }
 
   .splitter.vertical::before {
     left: 50%;
-    top: 0;
-    bottom: 0;
+    top: calc(50% - 14px);
+    bottom: calc(50% - 14px);
     width: 2px;
+    border-radius: 1px;
     transform: translateX(-50%);
   }
 
   .splitter.horizontal::before {
     top: 50%;
-    left: 0;
-    right: 0;
+    left: calc(50% - 14px);
+    right: calc(50% - 14px);
     height: 2px;
+    border-radius: 1px;
     transform: translateY(-50%);
   }
 
   .splitter:hover::before,
   .splitter:focus-visible::before,
   .splitter.active::before {
-    background: var(--accent-dim);
-    box-shadow: 0 0 6px var(--accent-line);
+    background: var(--accent);
+  }
+
+  .splitter.vertical:hover::before,
+  .splitter.vertical:focus-visible::before,
+  .splitter.vertical.active::before {
+    top: 0;
+    bottom: 0;
+  }
+
+  .splitter.horizontal:hover::before,
+  .splitter.horizontal:focus-visible::before,
+  .splitter.horizontal.active::before {
+    left: 0;
+    right: 0;
   }
 
   .splitter:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 0;
+    outline: none;
   }
 </style>

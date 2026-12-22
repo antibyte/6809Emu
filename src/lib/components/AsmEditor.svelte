@@ -30,7 +30,6 @@
   let editorHost: HTMLDivElement | undefined = $state();
   let editorView: EditorView | undefined = $state();
   let handle: AsmEditorHandle | undefined = $state();
-  let selectedExample = $state("");
   let helpMnemonic = $state<string | null>(null);
 
   function handleHelp(mnem: string) {
@@ -80,28 +79,39 @@
     }
   });
 
+  /** Put the cursor on a reported line and show it. */
+  function gotoLine(line: number) {
+    if (!editorView) return;
+    const doc = editorView.state.doc;
+    if (line < 1 || line > doc.lines) return;
+    editorView.dispatch({ selection: { anchor: doc.line(line).from }, scrollIntoView: true });
+    editorView.focus();
+  }
+
   function handleExampleChange(e: Event) {
-    const id = (e.target as HTMLSelectElement).value;
+    const select = e.target as HTMLSelectElement;
+    const id = select.value;
     if (!id) return;
+    // The list is a command, not a state: the same example can be loaded again.
+    select.value = "";
     const example = ASM_EXAMPLES.find((ex) => ex.id === id);
     if (example) {
       onLoadExample(example.source, example.id);
-      selectedExample = "";
     }
   }
 </script>
 
-<div class="panel asm-panel">
+<div class="panel asm-panel panel-primary">
   <div class="panel-header">
-    <span>{$t("asm.title")}</span>
+    <span class="ph-title"><span class="accent-dot"></span>{$t("asm.title")}</span>
     <div class="header-actions">
-      <select class="examples-select" value={selectedExample} onchange={handleExampleChange}>
+      <select class="examples-select" onchange={handleExampleChange} aria-label={$t("examples.pick")}>
         <option value="">{$t("examples.pick")}</option>
         {#each ASM_EXAMPLES as ex}
           <option value={ex.id}>{$t(ex.labelKey)}</option>
         {/each}
       </select>
-      <button class="primary" onclick={onAssemble} disabled={assembling}>
+      <button class="primary assemble" onclick={onAssemble} disabled={assembling} title={$t("shortcuts.assemble")}>
         {#if assembling}
           <span class="spinner"></span>
         {/if}
@@ -112,10 +122,13 @@
   <div class="panel-body editor-wrap">
     <div class="editor-host" bind:this={editorHost}></div>
     {#if errors.length > 0}
-      <div class="errors">
-        <strong>{$t("asm.errors")}:</strong>
+      <div class="errors" role="alert">
+        <strong>{$t("asm.errors")} ({errors.length})</strong>
         {#each errors as err}
-          <div class="error-line">{$t("asm.errorLine")} {err.line}: {err.message}</div>
+          <button class="error-line" onclick={() => gotoLine(err.line)} title={$t("asm.gotoLine")}>
+            <span class="error-pos">{$t("asm.errorLine")} {err.line}</span>
+            <span>{err.message}</span>
+          </button>
         {/each}
       </div>
     {/if}
@@ -139,18 +152,28 @@
   .header-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
     text-transform: none;
     letter-spacing: 0;
   }
 
   .examples-select {
-    padding: 4px 8px;
-    font-size: 11px;
-    background: var(--bg-deep);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 4px;
+    flex: 0 1 170px;
+    min-width: 0;
+    height: 24px;
+    padding: 0 24px 0 8px;
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+  }
+
+  .assemble {
+    flex-shrink: 0;
+    height: 24px;
+    padding: 0 12px;
+    font-size: 11.5px;
   }
 
   .editor-wrap {
@@ -163,7 +186,7 @@
 
   .editor-host {
     flex: 1;
-    min-height: 200px;
+    min-height: 80px;
     overflow: hidden;
   }
 
@@ -181,14 +204,36 @@
     background: var(--danger-soft);
     border: 1px solid var(--danger-line);
     border-radius: 6px;
-    padding: 8px 12px;
+    padding: 8px;
     font-size: 12px;
     color: var(--danger);
+    max-height: 40%;
+    overflow: auto;
+    flex-shrink: 0;
+  }
+
+  .errors strong {
+    padding: 0 4px;
   }
 
   .error-line {
-    font-family: var(--font-mono);
+    display: flex;
+    gap: 10px;
+    width: 100%;
     margin-top: 4px;
+    padding: 4px;
+    background: none;
+    border: none;
+    text-align: left;
+    line-height: 1.35;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .error-pos {
+    flex-shrink: 0;
+    color: var(--danger);
   }
 
   .spinner {

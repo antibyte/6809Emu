@@ -4,7 +4,7 @@
   import CollapseButton from "./CollapseButton.svelte";
   import { fmtAddr, fmtByte, toHex } from "../format";
 
-  type RegCell = { label: string; value: number; highlight?: boolean };
+  type RegCell = { label: string; value: number; bits: 8 | 16; highlight?: boolean };
 
   let {
     cpu,
@@ -32,53 +32,39 @@
 
   const isHd6309 = $derived(cpu?.variant === "hd6309");
 
-  const regs16: RegCell[] = $derived(
-    cpu
-      ? [
-          { label: "D", value: cpu.d },
-          ...(isHd6309
-            ? [
-                { label: "W", value: cpu.w ?? 0 },
-                { label: "V", value: cpu.v ?? 0 },
-              ]
-            : []),
-          { label: "X", value: cpu.x },
-          { label: "Y", value: cpu.y },
-          { label: "U", value: cpu.u },
-          { label: "S", value: cpu.s },
-          { label: "PC", value: cpu.pc, highlight: true },
-        ]
-      : []
-  );
+  // Rows of three: accumulators, then the 16-bit registers, PC last.
+  const regs: RegCell[] = $derived.by(() => {
+    if (!cpu) return [];
+    const r8 = (label: string, value: number): RegCell => ({ label, value, bits: 8 });
+    const r16 = (label: string, value: number): RegCell => ({ label, value, bits: 16 });
+    const w = cpu.w ?? 0;
+    return [
+      r8("A", cpu.a),
+      r8("B", cpu.b),
+      r8("DP", cpu.dp),
+      ...(isHd6309 ? [r8("E", w >> 8), r8("F", w & 0xff), r8("MD", cpu.mode_reg ?? 0)] : []),
+      r16("D", cpu.d),
+      ...(isHd6309 ? [r16("W", w), r16("V", cpu.v ?? 0)] : []),
+      r16("X", cpu.x),
+      r16("Y", cpu.y),
+      r16("U", cpu.u),
+      r16("S", cpu.s),
+      { ...r16("PC", cpu.pc), highlight: true },
+    ];
+  });
 
-  const regs8: RegCell[] = $derived(
-    cpu
-      ? [
-          { label: "A", value: cpu.a },
-          { label: "B", value: cpu.b },
-          { label: "DP", value: cpu.dp },
-          ...(isHd6309
-            ? [
-                { label: "E", value: (cpu.w ?? 0) >> 8 },
-                { label: "F", value: (cpu.w ?? 0) & 0xff },
-                { label: "MD", value: cpu.mode_reg ?? 0 },
-              ]
-            : []),
-        ]
-      : []
-  );
-
+  // Bit order of the CC register (bit 7 first), as in the 6809 documentation.
   const flags = $derived(
     cpu
       ? [
-          { label: "C", on: cpu.flags.c },
-          { label: "V", on: cpu.flags.v },
-          { label: "Z", on: cpu.flags.z },
-          { label: "N", on: cpu.flags.n },
-          { label: "I", on: cpu.flags.i },
-          { label: "H", on: cpu.flags.h },
-          { label: "F", on: cpu.flags.f },
           { label: "E", on: cpu.flags.e },
+          { label: "F", on: cpu.flags.f },
+          { label: "H", on: cpu.flags.h },
+          { label: "I", on: cpu.flags.i },
+          { label: "N", on: cpu.flags.n },
+          { label: "Z", on: cpu.flags.z },
+          { label: "V", on: cpu.flags.v },
+          { label: "C", on: cpu.flags.c },
         ]
       : []
   );
@@ -163,8 +149,13 @@
   <div class="panel-body">
     {#if cpu}
       <div class="reg-grid">
-        {#each regs8 as reg}
-          <div class="reg-cell" class:highlight={reg.highlight} class:changed={isChanged(reg.label)}>
+        {#each regs as reg (reg.label)}
+          <div
+            class="reg-cell"
+            class:highlight={reg.highlight}
+            class:changed={isChanged(reg.label)}
+            class:wide={reg.highlight && isHd6309}
+          >
             <span class="label">{reg.label}</span>
             {#if editing?.name === reg.label}
               <input
@@ -173,54 +164,35 @@
                 bind:value={editing.raw}
                 onkeydown={handleEditKeydown}
                 onblur={commitEdit}
-                size="4"
+                aria-label={reg.label}
+                maxlength={reg.bits === 8 ? 3 : 5}
+                spellcheck="false"
               />
             {:else}
               <button
                 class="value mono reg-btn"
-                onclick={() => startEdit(reg.label, reg.value, 8)}
+                onclick={() => startEdit(reg.label, reg.value, reg.bits)}
                 title={`${$t("registers.editHint")} · ${$t("registers.dec")}: ${reg.value}`}
-              >{fmtByte(reg.value)}</button>
+              >{reg.bits === 8 ? fmtByte(reg.value) : fmtAddr(reg.value)}</button>
             {/if}
           </div>
         {/each}
       </div>
-      <div class="reg-grid wide">
-        {#each regs16 as reg}
-          <div class="reg-cell" class:highlight={reg.highlight} class:changed={isChanged(reg.label)}>
-            <span class="label">{reg.label}</span>
-            {#if editing?.name === reg.label}
-              <input
-                class="value mono edit-input"
-                bind:this={editInput}
-                bind:value={editing.raw}
-                onkeydown={handleEditKeydown}
-                onblur={commitEdit}
-                size="6"
-              />
-            {:else}
-              <button
-                class="value mono reg-btn"
-                onclick={() => startEdit(reg.label, reg.value, 16)}
-                title={`${$t("registers.editHint")} · ${$t("registers.dec")}: ${reg.value}`}
-              >{fmtAddr(reg.value)}</button>
-            {/if}
-          </div>
+      <div class="flags">
+        <span class="cc" title={$t("registers.cc")}>
+          <span class="label">CC</span>
+          <span class="mono cc-value">{fmtByte(cpu.cc)}</span>
+        </span>
+        {#each flags as flag (flag.label)}
+          <button
+            class="flag"
+            class:on={flag.on}
+            onclick={() => onToggleFlag(flag.label)}
+            aria-pressed={flag.on}
+            aria-label={$t(`flags.${flag.label.toLowerCase()}`)}
+            title={`${$t(`flags.${flag.label.toLowerCase()}`)} · ${$t("registers.toggleFlag")}`}
+          >{flag.label}</button>
         {/each}
-      </div>
-      <div class="flags-section">
-        <span class="flags-label">{$t("registers.flags")}</span>
-        <div class="flags">
-          {#each flags as flag}
-            <button
-              class="flag"
-              class:on={flag.on}
-              onclick={() => onToggleFlag(flag.label)}
-              aria-pressed={flag.on}
-              title={$t("registers.toggleFlag")}
-            >{flag.label}</button>
-          {/each}
-        </div>
       </div>
     {/if}
   </div>
@@ -228,7 +200,7 @@
 
 <style>
   .register-panel {
-    min-width: 220px;
+    min-width: 0;
     height: 100%;
     min-height: 0;
     display: flex;
@@ -243,27 +215,33 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    padding: 8px;
   }
 
   .reg-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-    margin-bottom: 8px;
-  }
-
-  .reg-grid.wide {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
 
   .reg-cell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    height: 26px;
+    padding: 0 7px;
     background: var(--bg-0);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 6px 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  }
+
+  .reg-cell.wide {
+    grid-column: span 2;
+  }
+
+  .reg-cell:hover {
+    border-color: var(--border-strong);
   }
 
   .reg-cell.highlight {
@@ -290,73 +268,78 @@
   }
 
   .label {
-    font-size: 9.5px;
+    font-size: 10px;
     font-weight: 600;
     color: var(--text-faint);
-    letter-spacing: 0.1em;
+    letter-spacing: 0.04em;
   }
 
   .value {
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--amber);
   }
 
   .reg-btn {
+    flex: 1;
+    height: 100%;
     background: none;
     border: none;
     padding: 0;
-    text-align: left;
-    cursor: pointer;
+    text-align: right;
+    cursor: text;
     font-family: var(--font-mono);
-    font-size: 13px;
-    color: var(--amber);
   }
 
-  .reg-btn:hover {
+  .reg-btn:hover:not(:disabled) {
+    background: none;
     color: var(--accent);
   }
 
   .edit-input {
+    flex: 1;
+    min-width: 0;
     width: 100%;
     padding: 1px 4px;
     font-size: 12px;
-  }
-
-  .flags-section {
-    margin-top: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-
-  .flags-label {
-    font-size: 9.5px;
-    color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    display: block;
-    margin-bottom: 6px;
+    text-align: right;
   }
 
   .flags {
+    display: grid;
+    grid-template-columns: auto repeat(8, minmax(0, 1fr));
+    align-items: center;
+    gap: 3px;
+    margin-top: 6px;
+  }
+
+  .cc {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0 6px 0 2px;
+    line-height: 1.1;
+  }
+
+  .cc-value {
+    font-size: 11px;
+    color: var(--text-dim);
   }
 
   .flag {
-    width: 24px;
-    height: 22px;
+    height: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 600;
     border-radius: 4px;
     background: var(--flag-off);
     color: var(--text-faint);
     border: 1px solid var(--border);
-    transition: background var(--motion-normal) ease, color var(--motion-normal) ease, border-color var(--motion-normal) ease;
+    /* No colour transition: while running the flags change faster than a fade
+       ends, and the chips would lag behind the CC value next to them. */
+    transition: none;
     padding: 0;
     cursor: pointer;
   }
@@ -367,7 +350,7 @@
     border-color: var(--accent-line);
   }
 
-  .flag:hover {
+  .flag:hover:not(:disabled) {
     border-color: var(--accent-dim);
   }
 </style>

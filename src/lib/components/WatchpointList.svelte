@@ -47,7 +47,7 @@
           <button class="addr mono" onclick={() => onGoto(addr)} title={$t("watchpoints.goto")}>
             {fmtAddr(addr)}
           </button>
-          <button class="remove" onclick={() => onRemove(addr)} aria-label={$t("watchpoints.remove")}>
+          <button class="remove" onclick={() => onRemove(addr)} title={$t("watchpoints.remove")} aria-label={$t("watchpoints.remove")}>
             <Icon name="close" size={11} />
           </button>
         </div>
@@ -101,7 +101,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 3px 10px;
+    padding: 3px 12px;
     border-bottom: 1px solid var(--border);
   }
 

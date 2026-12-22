@@ -5,6 +5,8 @@
   import Icon from "./Icon.svelte";
   import Popover from "./Popover.svelte";
   import { layout, togglePanel, type PanelId } from "../layout";
+  import { toHex } from "../format";
+  import type { IconName } from "../icons";
   import type { CpuVariant, MachineInfo, MachineKind } from "../types";
 
   let {
@@ -132,27 +134,52 @@
   );
   const localeLabel = $derived($locale === "de" ? "DE" : "EN");
 
-  const viewPanels = $derived([
-    { id: "registers" as PanelId, icon: "registers" as const, label: $t("registers.title") },
-    { id: "io" as PanelId, icon: "io" as const, label: $t("machine.ioTitle") },
-    { id: "pia" as PanelId, icon: "io" as const, label: $t("pia.title") },
-    { id: "ay" as PanelId, icon: "io" as const, label: $t("ay.title") },
-    { id: "speech" as PanelId, icon: "io" as const, label: $t("speech.title") },
-    { id: "peripherals" as PanelId, icon: "io" as const, label: $t("peripherals.title") },
-    { id: "breakpoints" as PanelId, icon: "breakpoint" as const, label: $t("breakpoints.title") },
-    { id: "watchpoints" as PanelId, icon: "watch" as const, label: $t("watchpoints.title") },
-    { id: "disasm" as PanelId, icon: "disasm" as const, label: $t("disasm.title") },
-    { id: "asm" as PanelId, icon: "code" as const, label: $t("asm.title") },
-    { id: "memory" as PanelId, icon: "memory" as const, label: $t("memory.title") },
-    { id: "trace" as PanelId, icon: "trace" as const, label: $t("trace.title") },
-    { id: "terminal" as PanelId, icon: "terminal" as const, label: $t("acia.title") },
-    { id: "video" as PanelId, icon: "video" as const, label: $t("machine.videoTitle") },
-  ]);
+  type ViewPanel = { id: PanelId; icon: IconName; label: string; missing?: string };
 
-  function hexInput(handler: (v: number) => void, max: number) {
+  /** Panels by screen area. `missing` says why a panel cannot be shown right now. */
+  const viewGroups: { label: string; panels: ViewPanel[] }[] = $derived.by(() => {
+    const board = videoAvailable ? undefined : $t("panels.needsBoard");
+    const chip = (on: boolean) => (on ? undefined : $t("panels.needsHardware"));
+    return [
+      {
+        label: $t("panels.groupSidebar"),
+        panels: [
+          { id: "registers", icon: "registers", label: $t("registers.title") },
+          { id: "io", icon: "io", label: $t("machine.ioTitle") },
+          { id: "breakpoints", icon: "breakpoint", label: $t("breakpoints.title") },
+          { id: "watchpoints", icon: "watch", label: $t("watchpoints.title") },
+          { id: "pia", icon: "chip", label: $t("pia.title"), missing: chip(piaEnabled) },
+          { id: "ay", icon: "sound", label: $t("ay.title"), missing: chip(ayEnabled) },
+          { id: "speech", icon: "sound", label: $t("speech.title"), missing: chip(speechEnabled) },
+          { id: "peripherals", icon: "folder-open", label: $t("peripherals.title"), missing: board },
+        ],
+      },
+      {
+        label: $t("panels.groupCenter"),
+        panels: [
+          { id: "disasm", icon: "disasm", label: $t("disasm.title") },
+          { id: "asm", icon: "code", label: $t("asm.title") },
+          { id: "video", icon: "video", label: $t("machine.videoTitle"), missing: board },
+        ],
+      },
+      {
+        label: $t("panels.groupBottom"),
+        panels: [
+          { id: "memory", icon: "memory", label: $t("memory.title") },
+          { id: "trace", icon: "trace", label: $t("trace.title") },
+          { id: "terminal", icon: "terminal", label: $t("acia.title"), missing: chip(aciaEnabled) },
+        ],
+      },
+    ];
+  });
+
+  /** Commits a hex field on Enter or when it loses focus; anything else puts the old value back. */
+  function hexInput(handler: (v: number) => void, current: number) {
     return (e: Event) => {
-      const v = parseInt((e.target as HTMLInputElement).value, 16);
-      if (!isNaN(v) && v >= 0 && v <= max) handler(v);
+      const input = e.target as HTMLInputElement;
+      const text = input.value.trim().replace(/^\$/, "");
+      if (/^[0-9a-f]{1,4}$/i.test(text)) handler(parseInt(text, 16));
+      else input.value = toHex(current, 4);
     };
   }
 
@@ -177,25 +204,25 @@
 
   <div class="transport">
     <button class="primary icon-btn" onclick={onRun} disabled={running || busy} title={$t("shortcuts.run")} aria-label={$t("shortcuts.run")}>
-      <Icon name="run" size={13} />
+      <Icon name="run" size={13} /><span class="lbl">{$t("toolbar.run")}</span>
     </button>
     <button class="icon-btn" onclick={onPause} disabled={!running} title={$t("shortcuts.pause")} aria-label={$t("shortcuts.pause")}>
-      <Icon name="pause" size={13} />
+      <Icon name="pause" size={13} /><span class="lbl">{$t("toolbar.pause")}</span>
     </button>
     <button class="icon-btn" onclick={onStep} disabled={running || busy} title={$t("shortcuts.step")} aria-label={$t("shortcuts.step")}>
-      <Icon name="step" size={13} />
+      <Icon name="step" size={13} /><span class="lbl">{$t("toolbar.step")}</span>
     </button>
     <button class="icon-btn" onclick={onReset} disabled={busy} title={$t("shortcuts.reset")} aria-label={$t("shortcuts.reset")}>
-      <Icon name="reset" size={13} />
+      <Icon name="reset" size={14} /><span class="lbl">{$t("toolbar.reset")}</span>
     </button>
   </div>
 
   <span class="sep"></span>
 
-  <div class="interrupts">
-    <button class="ghost" onclick={() => onInterrupt("irq")} disabled={running} title={$t("interrupts.irq")}>IRQ</button>
-    <button class="ghost" onclick={() => onInterrupt("firq")} disabled={running} title={$t("interrupts.firq")}>FIRQ</button>
-    <button class="ghost" onclick={() => onInterrupt("nmi")} disabled={running} title={$t("interrupts.nmi")}>NMI</button>
+  <div class="interrupts" role="group" aria-label={$t("interrupts.group")}>
+    <button class="ghost" onclick={() => onInterrupt("irq")} disabled={running} title={$t("interrupts.trigger").replace("{name}", "IRQ")}>IRQ</button>
+    <button class="ghost" onclick={() => onInterrupt("firq")} disabled={running} title={$t("interrupts.trigger").replace("{name}", "FIRQ")}>FIRQ</button>
+    <button class="ghost" onclick={() => onInterrupt("nmi")} disabled={running} title={$t("interrupts.trigger").replace("{name}", "NMI")}>NMI</button>
   </div>
 
   <span class="sep"></span>
@@ -206,7 +233,7 @@
         <button class="menu-item" onclick={onImport} disabled={busy}>
           <Icon name="import" size={13} /> {$t("menu.open")}
         </button>
-        <button class="menu-item" onclick={onExport} disabled={busy}>
+        <button class="menu-item" onclick={onExport} disabled={busy} title={$t("memory.exportHint")}>
           <Icon name="export" size={13} /> {$t("menu.export")}
         </button>
         <div class="menu-sep"></div>
@@ -220,131 +247,126 @@
     </div>
 
     <div class="menu-wrap">
-      <Popover label={$t("setup.title")} buttonLabel={$t("setup.title")} icon="settings" active={configDirty}>
-        <div class="menu-label">{$t("setup.cpu")}</div>
-        <label class="field">
-          <span class="lk">{$t("cpu.label")}</span>
-          <select value={cpuVariant} disabled={running} onchange={(e) => onCpuVariantChange((e.target as HTMLSelectElement).value as CpuVariant)}>
-            <option value="mc6809">{$t("cpu.mc6809")}</option>
-            <option value="hd6309">{$t("cpu.hd6309")}</option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="lk">{$t("setup.machine")}</span>
-          <select value={machineKind} disabled={running || machineChanging} onchange={(e) => onMachineChange((e.target as HTMLSelectElement).value as MachineKind)}>
-            {#each machineProfiles as profile}
-              <option value={profile.kind}>{profile.name}</option>
-            {/each}
-          </select>
-        </label>
-        {#if machineProfiles.find((p) => p.kind === machineKind)?.description}
-          <p class="hint mono">{machineProfiles.find((p) => p.kind === machineKind)?.description}</p>
-        {/if}
-
-        <div class="menu-sep"></div>
-        <div class="menu-label">{$t("setup.load")} / {$t("setup.reset")}</div>
-        <label class="field">
-          <span class="lk">{$t("config.loadAddr")}</span>
-          <input class="mono" value={loadAddr.toString(16).toUpperCase()} oninput={hexInput(onLoadAddrChange, 0xffff)} size="6" />
-        </label>
-        <label class="field">
-          <span class="lk">{$t("config.resetPc")}</span>
-          <input class="mono" value={resetPc.toString(16).toUpperCase()} oninput={hexInput(onResetPcChange, 0xffff)} size="6" />
-        </label>
-
-        <div class="menu-sep"></div>
-        <div class="menu-label">{$t("setup.acia")}</div>
-        <label class="field">
-          <span class="lk">{$t("acia.enabled")}</span>
-          <input type="checkbox" checked={aciaEnabled} disabled={running} onchange={(e) => onAciaToggle((e.target as HTMLInputElement).checked)} />
-        </label>
-        {#if aciaEnabled}
+      <Popover label={$t("setup.title")} buttonLabel={$t("setup.title")} icon="settings" active={configDirty} kind="panel">
+        <div class="setup">
+          {#if running}
+            <p class="notice">{$t("setup.pauseFirst")}</p>
+          {/if}
+          <div class="menu-label">{$t("machine.label")}</div>
           <label class="field">
+            <span class="lk">{$t("setup.machine")}</span>
+            <select value={machineKind} disabled={running || machineChanging} onchange={(e) => onMachineChange((e.target as HTMLSelectElement).value as MachineKind)}>
+              {#each machineProfiles as profile}
+                <option value={profile.kind}>{profile.name}</option>
+              {/each}
+            </select>
+          </label>
+          <p class="hint">{$t(`machine.desc.${machineKind}`)}</p>
+          <label class="field">
+            <span class="lk">{$t("cpu.label")}</span>
+            <select value={cpuVariant} disabled={running} onchange={(e) => onCpuVariantChange((e.target as HTMLSelectElement).value as CpuVariant)}>
+              <option value="mc6809">{$t("cpu.mc6809")}</option>
+              <option value="hd6309">{$t("cpu.hd6309")}</option>
+            </select>
+          </label>
+
+          <div class="menu-sep"></div>
+          <div class="menu-label">{$t("setup.addresses")}</div>
+          <label class="field">
+            <span class="lk">{$t("config.loadAddr")}</span>
+            <input class="mono" value={toHex(loadAddr, 4)} onchange={hexInput(onLoadAddrChange, loadAddr)} maxlength="5" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span class="lk">{$t("config.resetPc")}</span>
+            <input class="mono" value={toHex(resetPc, 4)} onchange={hexInput(onResetPcChange, resetPc)} maxlength="5" spellcheck="false" />
+          </label>
+          {#if configDirty}
+            <button class="primary apply" onclick={onApplyConfig}>
+              <Icon name="check" size={13} /> {$t("setup.dirty")}
+            </button>
+          {/if}
+
+          <div class="menu-sep"></div>
+          <div class="menu-label">{$t("setup.extras")}</div>
+          <label class="field">
+            <span class="lk strong">{$t("setup.acia")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={aciaEnabled} disabled={running} onchange={(e) => onAciaToggle((e.target as HTMLInputElement).checked)} />
+          </label>
+          {#if aciaEnabled}
+          <label class="field sub">
             <span class="lk">{$t("setup.aciaBase")}</span>
-            <input class="mono" value={aciaBase.toString(16).toUpperCase()} disabled={running} onchange={hexInput(onAciaBaseChange, 0xffff)} size="6" />
+            <input class="mono" value={toHex(aciaBase, 4)} disabled={running} onchange={hexInput(onAciaBaseChange, aciaBase)} maxlength="5" spellcheck="false" />
           </label>
+            <label class="field sub">
+              <span class="lk">{$t("setup.aciaBaud")}</span>
+              <select value={aciaBaud} disabled={running} onchange={(e) => onAciaBaudChange(parseInt((e.target as HTMLSelectElement).value, 10))}>
+                {#each baudOptions as b}
+                  <option value={b}>{b}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="field sub" title={$t("acia.motorolaHint")}>
+              <span class="lk">{$t("acia.motorola")}</span>
+              <input type="checkbox" checked={aciaMotorola} disabled={running} onchange={(e) => onAciaMotorolaChange((e.target as HTMLInputElement).checked)} />
+            </label>
+            <label class="field sub" title={$t("acia.strictRxHint")}>
+              <span class="lk">{$t("acia.strictRx")}</span>
+              <input type="checkbox" checked={aciaStrictRx} disabled={running} onchange={(e) => onAciaStrictRxChange((e.target as HTMLInputElement).checked)} />
+            </label>
+          {/if}
           <label class="field">
-            <span class="lk">{$t("setup.aciaBaud")}</span>
-            <select value={aciaBaud} disabled={running} onchange={(e) => onAciaBaudChange(parseInt((e.target as HTMLSelectElement).value, 10))}>
-              {#each baudOptions as b}
-                <option value={b}>{b}</option>
-              {/each}
-            </select>
+            <span class="lk strong">{$t("setup.pia")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={piaEnabled} disabled={running} onchange={(e) => onPiaToggle((e.target as HTMLInputElement).checked)} />
           </label>
-          <label class="field" title={$t("acia.motorolaHint")}>
-            <span class="lk">{$t("acia.motorola")}</span>
-            <input type="checkbox" checked={aciaMotorola} disabled={running} onchange={(e) => onAciaMotorolaChange((e.target as HTMLInputElement).checked)} />
-          </label>
-          <label class="field" title={$t("acia.strictRxHint")}>
-            <span class="lk">{$t("acia.strictRx")}</span>
-            <input type="checkbox" checked={aciaStrictRx} disabled={running} onchange={(e) => onAciaStrictRxChange((e.target as HTMLInputElement).checked)} />
-          </label>
-        {/if}
-
-        <div class="menu-sep"></div>
-        <div class="menu-label">{$t("setup.pia")}</div>
-        <label class="field">
-          <span class="lk">{$t("pia.enabled")}</span>
-          <input type="checkbox" checked={piaEnabled} disabled={running} onchange={(e) => onPiaToggle((e.target as HTMLInputElement).checked)} />
-        </label>
-        {#if piaEnabled}
-          <label class="field">
+          {#if piaEnabled}
+          <label class="field sub">
             <span class="lk">{$t("pia.baseAddr")}</span>
-            <input class="mono" value={piaBase.toString(16).toUpperCase()} onchange={hexInput(onPiaBaseChange, 0xffff)} size="6" />
+            <input class="mono" value={toHex(piaBase, 4)} disabled={running} onchange={hexInput(onPiaBaseChange, piaBase)} maxlength="5" spellcheck="false" />
           </label>
-        {/if}
-
-        <div class="menu-sep"></div>
-        <div class="menu-label">{$t("setup.ay")}</div>
-        <label class="field">
-          <span class="lk">{$t("ay.enabled")}</span>
-          <input type="checkbox" checked={ayEnabled} disabled={running} onchange={(e) => onAyToggle((e.target as HTMLInputElement).checked)} />
-        </label>
-        {#if ayEnabled}
+          {/if}
           <label class="field">
+            <span class="lk strong">{$t("setup.ay")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={ayEnabled} disabled={running} onchange={(e) => onAyToggle((e.target as HTMLInputElement).checked)} />
+          </label>
+          {#if ayEnabled}
+          <label class="field sub">
             <span class="lk">{$t("ay.baseAddr")}</span>
-            <input class="mono" value={ayBase.toString(16).toUpperCase()} disabled={running} onchange={hexInput(onAyBaseChange, 0xffff)} size="6" />
+            <input class="mono" value={toHex(ayBase, 4)} disabled={running} onchange={hexInput(onAyBaseChange, ayBase)} maxlength="5" spellcheck="false" />
           </label>
+            <label class="field sub">
+              <span class="lk">{$t("ay.chipClock")}</span>
+              <select value={ayChipClock} disabled={running} onchange={(e) => onAyChipClockChange(parseInt((e.target as HTMLSelectElement).value, 10))}>
+                {#each chipClockPresets as clk}
+                  <option value={clk}>{(clk / 1_000_000).toFixed(4)} MHz</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           <label class="field">
-            <span class="lk">{$t("ay.chipClock")}</span>
-            <select value={ayChipClock} disabled={running} onchange={(e) => onAyChipClockChange(parseInt((e.target as HTMLSelectElement).value, 10))}>
-              {#each chipClockPresets as clk}
-                <option value={clk}>{(clk / 1_000_000).toFixed(4)} MHz</option>
-              {/each}
-            </select>
+            <span class="lk strong">{$t("setup.speech")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={speechEnabled} disabled={running} onchange={(e) => onSpeechToggle((e.target as HTMLInputElement).checked)} />
           </label>
-        {/if}
-
-        <div class="menu-sep"></div>
-        <div class="menu-label">{$t("setup.speech")}</div>
-        <label class="field">
-          <span class="lk">{$t("speech.enabled")}</span>
-          <input type="checkbox" checked={speechEnabled} disabled={running} onchange={(e) => onSpeechToggle((e.target as HTMLInputElement).checked)} />
-        </label>
-        {#if speechEnabled}
-          <label class="field">
+          {#if speechEnabled}
+          <label class="field sub">
             <span class="lk">{$t("speech.baseAddr")}</span>
-            <input class="mono" value={speechBase.toString(16).toUpperCase()} disabled={running} onchange={hexInput(onSpeechBaseChange, 0xffff)} size="6" />
+            <input class="mono" value={toHex(speechBase, 4)} disabled={running} onchange={hexInput(onSpeechBaseChange, speechBase)} maxlength="5" spellcheck="false" />
           </label>
-        {/if}
-
-        <div class="menu-sep"></div>
-        <button class="menu-item primary" onclick={onApplyConfig} disabled={!configDirty}>
-          <Icon name="check" size={13} /> {$t("setup.apply")}
-        </button>
+          {/if}
+        </div>
       </Popover>
     </div>
 
     <div class="menu-wrap">
-      <Popover label={$t("panels.toggle")} buttonLabel="" icon="view">
-        <div class="menu-label">{$t("panels.toggle")}</div>
-        {#each viewPanels as p}
-          {@const canShow = (p.id !== "video" && p.id !== "peripherals") || videoAvailable}
-          <label class="menu-item check" class:disabled={!canShow}>
-            <input type="checkbox" checked={$layout.visible[p.id]} disabled={!canShow} onchange={() => togglePanel(p.id)} />
-            <Icon name={p.icon} size={13} />
-            <span>{p.label}</span>
-          </label>
+      <Popover label={$t("panels.toggle")} buttonLabel={$t("menu.view")} icon="view" kind="panel">
+        {#each viewGroups as group}
+          <div class="menu-label">{group.label}</div>
+          {#each group.panels as p (p.id)}
+            <label class="menu-item check" class:disabled={p.missing} title={p.missing}>
+              <input type="checkbox" checked={$layout.visible[p.id] && !p.missing} disabled={!!p.missing} onchange={() => togglePanel(p.id)} />
+              <Icon name={p.icon} size={13} />
+              <span>{p.label}</span>
+            </label>
+          {/each}
         {/each}
         <div class="menu-sep"></div>
         <button class="menu-item" onclick={onResetLayout}>
@@ -354,7 +376,7 @@
     </div>
 
     <div class="menu-wrap">
-      <Popover label={$t("menu.help")} buttonLabel={$t("menu.help")} icon="list" active={updateAvailable}>
+      <Popover label={$t("menu.help")} buttonLabel={$t("menu.help")} icon="help" active={updateAvailable}>
         <button class="menu-item" onclick={onCheckUpdates} disabled={busy}>
           <Icon name="external" size={13} /> {$t("update.check")}
           {#if updateAvailable}
@@ -376,17 +398,17 @@
 
   <div class="trailing">
     {#if videoAvailable}
-      <button class="hdr-btn" class:active={videoActive} onclick={onToggleVideo} title={$t("machine.videoOpen")} aria-label={$t("machine.videoOpen")}>
+      <button class="hdr-btn" class:active={videoActive} onclick={onToggleVideo} aria-pressed={videoActive} title={`${$t("shortcuts.videoToggle")} (V)`} aria-label={$t("shortcuts.videoToggle")}>
         <Icon name="video" size={15} />
       </button>
     {/if}
-    <button class="hdr-btn" onclick={onOpenShortcuts} title={$t("shortcuts.open")} aria-label={$t("shortcuts.open")}>
+    <button class="hdr-btn" onclick={onOpenShortcuts} title={`${$t("shortcuts.open")} (?)`} aria-label={$t("shortcuts.open")}>
       <Icon name="keyboard" size={15} />
     </button>
-    <button class="hdr-btn" onclick={onCycleTheme} title={$t("theme.label")} aria-label={$t("theme.label")}>
+    <button class="hdr-btn" onclick={onCycleTheme} title={`${$t("shortcuts.theme")} (T) · ${themeLabel}`} aria-label={`${$t("shortcuts.theme")}: ${themeLabel}`}>
       <Icon name="theme" size={15} />
     </button>
-    <button class="hdr-btn locale" onclick={onToggleLocale} aria-label="Language">{localeLabel}</button>
+    <button class="hdr-btn locale" onclick={onToggleLocale} title={`${$t("shortcuts.locale")} (L)`} aria-label={$t("shortcuts.locale")}>{localeLabel}</button>
   </div>
 </header>
 
@@ -457,8 +479,12 @@
     letter-spacing: 0.04em;
   }
 
-  .menus {
+  .transport button {
     gap: 6px;
+  }
+
+  .menus {
+    gap: 2px;
   }
 
   .menu-wrap {
@@ -492,28 +518,56 @@
     cursor: not-allowed;
   }
 
-  .menu-item.check input {
-    margin: 0;
-    accent-color: var(--accent);
+  .menu-item.check {
+    padding-top: 5px;
+    padding-bottom: 5px;
   }
 
-  .menu-item.primary {
-    color: var(--accent);
-    font-weight: 600;
+  .setup {
+    width: 300px;
+    /* 100%: leave room for the menu's own scroll bar in low windows. */
+    max-width: min(100%, calc(100vw - 48px));
   }
 
-  .menu-item.primary:disabled {
-    opacity: 0.5;
+  .setup .field {
+    min-height: 32px;
+    padding: 3px 10px;
+  }
+
+  .setup .field.sub {
+    padding-left: 22px;
+  }
+
+  .setup .lk.strong {
+    color: var(--text);
+  }
+
+  .apply {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: calc(100% - 20px);
+    margin: 6px 10px 4px;
   }
 
   .hint {
-    margin: 4px 0 0;
-    padding: 0 2px;
-    font-size: 10px;
-    line-height: 1.35;
+    margin: 0;
+    padding: 0 10px 6px;
+    font-size: 11px;
+    line-height: 1.4;
     color: var(--text-faint);
-    max-width: 22rem;
-    white-space: normal;
+  }
+
+  .notice {
+    margin: 2px 4px 6px;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+    background: color-mix(in srgb, var(--amber) 12%, transparent);
+    color: var(--text);
+    font-size: 11.5px;
+    line-height: 1.35;
   }
 
   .badge {
@@ -534,6 +588,12 @@
     padding: 6px 10px 4px;
     font-size: 11px;
     color: var(--text-faint);
+  }
+
+  @media (max-width: 1240px) {
+    .transport .lbl {
+      display: none;
+    }
   }
 
   @media (max-width: 880px) {

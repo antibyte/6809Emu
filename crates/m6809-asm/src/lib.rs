@@ -66,15 +66,17 @@ pub fn disassemble_with_variant(
         return Vec::new();
     }
 
-    let original = data.to_vec();
+    // The address space ends at $FFFF; code there must not wrap to $0000.
+    let start = usize::from(start_pc);
+    let end = (start + data.len()).min(0x1_0000);
+    let original = data[..end - start].to_vec();
     let mut mem = Memory::new();
     let _ = mem.load_binary(start_pc, &original);
     let mut pc = start_pc;
-    let end = start_pc.wrapping_add(data.len() as u16);
     let mut out = Vec::with_capacity(data.len().min(128));
     let max_insns = data.len().max(1);
 
-    while pc < end && out.len() < max_insns {
+    while usize::from(pc) < end && out.len() < max_insns {
         // Decoding executes the instruction on scratch memory; restore the
         // bytes of this instruction in case an earlier one stored over them.
         let offset = usize::from(pc - start_pc);
@@ -109,11 +111,10 @@ pub fn disassemble_with_variant(
         if advance == 0 {
             break;
         }
-        let next_pc = pc.wrapping_add(advance);
-        if next_pc <= pc || next_pc > end {
-            break;
+        match pc.checked_add(advance) {
+            Some(next_pc) if usize::from(next_pc) <= end => pc = next_pc,
+            _ => break,
         }
-        pc = next_pc;
     }
 
     out
@@ -168,7 +169,10 @@ fn parse_source_line(line: &str, indented: bool) -> ParsedLine {
     let first_is_label = parts[0].ends_with(':')
         || !is_statement_keyword(parts[0])
         || !indented;
-    if parts.len() >= 2 && is_statement_keyword(parts[1]) && first_is_label {
+    // An unknown instruction after a label is still an instruction, so that the
+    // error names it and not the label.
+    let surely_label = parts[0].ends_with(':') || (!indented && !is_statement_keyword(parts[0]));
+    if parts.len() >= 2 && (surely_label || (is_statement_keyword(parts[1]) && first_is_label)) {
         let label = normalize_token(parts[0]);
         let rest = trimmed[parts[0].len()..]
             .trim_start()
@@ -366,7 +370,8 @@ fn advance_pc_for_statement(
     } else if upper == "END" {
         return Ok(());
     } else {
-        return err(line_no, format!("unknown instruction for label pass: {statement}"));
+        let name = statement.split_whitespace().next().unwrap_or(statement);
+        return err(line_no, format!("unknown instruction: {name}"));
     }
     Ok(())
 }
@@ -2162,6 +2167,47 @@ TABLE   FCB 1,2
         let insns = disassemble(&[0xB7, 0x01, 0x03, 0x12], 0x0100);
         let texts: Vec<&str> = insns.iter().map(|i| i.text.as_str()).collect();
         assert_eq!(texts, vec!["STA $0103", "NOP"]);
+    }
+
+    #[test]
+    fn inherent_accumulator_text_does_not_repeat_the_register() {
+        let texts: Vec<String> = disassemble(&[0x4F, 0x5F, 0x40, 0x54, 0x4D], 0x0100)
+            .into_iter()
+            .map(|i| i.text)
+            .collect();
+        assert_eq!(texts, ["CLRA", "CLRB", "NEGA", "LSRB", "TSTA"]);
+    }
+
+    #[test]
+    fn unknown_instruction_is_reported_by_name_and_line() {
+        let error = assemble(" ORG $0100\nstart LDQQ #1\n END").unwrap_err();
+        assert_eq!(error.line, 2);
+        assert_eq!(error.message, "unknown instruction: LDQQ");
+        for source in [" LDQQ #1", " start: LDQQ #1", "LDQQ: LDQQ #1"] {
+            assert_eq!(assemble(source).unwrap_err().message, "unknown instruction: LDQQ");
+        }
+    }
+
+    #[test]
+    fn code_at_the_top_of_memory_is_disassembled() {
+        let insns = disassemble(&[0x12, 0x20, 0xFD, 0x00], 0xFFFD);
+        let texts: Vec<&str> = insns.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(texts, ["NOP", "BRA $FFFD"]);
+        assert_eq!(disassemble(&[0x12; 32], 0xFFFE).len(), 2);
+    }
+
+    #[test]
+    fn stack_register_lists_reassemble_to_the_same_postbyte() {
+        assert_eq!(disassemble(&[0x34, 0x16], 0x0100)[0].text, "PSHS A,B,X");
+        assert_eq!(disassemble(&[0x35, 0xC0], 0x0100)[0].text, "PULS U,PC");
+        assert_eq!(disassemble(&[0x36, 0x40], 0x0100)[0].text, "PSHU S");
+        for opcode in 0x34..=0x37u8 {
+            for postbyte in 0..=0xFFu8 {
+                let code = [opcode, postbyte];
+                let text = disassemble(&code, 0x0100)[0].text.clone();
+                assert_eq!(asm_bytes(&text), code, "{text}");
+            }
+        }
     }
 
     /// Source of an example in src/lib/examples.ts (as the frontend loads it).

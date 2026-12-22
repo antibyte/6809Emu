@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "../i18n";
+  import { t, locale } from "../i18n";
   import Icon from "./Icon.svelte";
   import { fmtAddr } from "../format";
 
@@ -17,7 +17,6 @@
     speedIndex,
     speedPresets,
     onSpeedChange,
-    onOpenShortcuts,
   }: {
     running: boolean;
     halted: boolean;
@@ -32,7 +31,6 @@
     speedIndex: number;
     speedPresets: { label: string }[];
     onSpeedChange: (index: number) => void;
-    onOpenShortcuts: () => void;
   } = $props();
 
   const stateLabel = $derived(
@@ -61,7 +59,7 @@
 
   <span class="seg mono" title={$t("status.cycles")}>
     <span class="k">{$t("status.cycles")}</span>
-    <span class="v">{cycles.toLocaleString()}</span>
+    <span class="v">{cycles.toLocaleString($locale)}</span>
   </span>
 
   {#if pending}
@@ -101,10 +99,6 @@
       {/each}
     </select>
   </span>
-
-  <button class="hdr-btn shortcuts-btn" onclick={onOpenShortcuts} title={$t("shortcuts.open")} aria-label={$t("shortcuts.open")}>
-    <Icon name="keyboard" size={14} />
-  </button>
 </footer>
 
 <style>
@@ -167,18 +161,10 @@
   .speed select {
     width: auto;
     min-width: 56px;
-    padding: 2px 18px 2px 6px;
+    height: 20px;
+    padding: 0 22px 0 7px;
     font-size: 11px;
-    font-family: var(--font-ui);
-    color: var(--text);
-    background: var(--bg-0);
-    border: 1px solid var(--border);
     border-radius: 4px;
-  }
-
-  .shortcuts-btn {
-    width: 22px;
-    height: 22px;
   }
 
   @media (max-width: 760px) {

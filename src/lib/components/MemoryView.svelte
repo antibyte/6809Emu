@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { t } from "../i18n";
   import Icon from "./Icon.svelte";
   import { toHex } from "../format";
@@ -24,6 +25,7 @@
   } = $props();
 
   let gotoInput = $state("0100");
+  let gotoEl: HTMLInputElement | undefined = $state();
   let gridEl: HTMLDivElement | undefined = $state();
   let colsPerRow = $state(16);
 
@@ -73,7 +75,7 @@
     if (!gridEl) return;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 640;
-      colsPerRow = w < 560 ? 8 : 16;
+      colsPerRow = w < 500 ? 8 : 16;
     });
     ro.observe(gridEl);
     return () => ro.disconnect();
@@ -84,18 +86,30 @@
     clearTimers.clear();
   });
 
+  /** Last address a full 256-byte page can start at. */
+  const LAST_PAGE = 0xff00;
+
   function handleGoto() {
-    const parsed = parseInt(gotoInput, 16);
-    if (!isNaN(parsed) && parsed >= 0 && parsed <= 0xffff) {
-      onGoto(parsed);
-    }
+    const text = gotoInput.trim().replace(/^\$/, "");
+    const parsed = /^[0-9a-f]{1,4}$/i.test(text) ? parseInt(text, 16) : NaN;
+    gotoInput = toHex(Number.isNaN(parsed) ? address : parsed, 4);
+    if (!Number.isNaN(parsed) && parsed !== address) onGoto(parsed);
+    // Still focused after Enter: select the text so the next address replaces it.
+    void tick().then(() => {
+      if (document.activeElement === gotoEl) gotoEl?.select();
+    });
   }
 
-  function handleEdit(addr: number, event: Event) {
+  function page(delta: number) {
+    onGoto(Math.min(LAST_PAGE, Math.max(0, address + delta)));
+  }
+
+  function handleEdit(addr: number, old: number, event: Event) {
     const input = event.target as HTMLInputElement;
-    const val = parseInt(input.value, 16);
-    if (!isNaN(val) && val >= 0 && val <= 0xff) {
-      onEdit(addr, val);
+    if (/^[0-9a-f]{1,2}$/i.test(input.value.trim())) {
+      onEdit(addr, parseInt(input.value, 16));
+    } else {
+      input.value = toHex(old, 2);
     }
   }
 
@@ -125,25 +139,34 @@
   });
 
   const colIndices = $derived(Array.from({ length: colsPerRow }, (_, i) => i));
-  const bytesGridStyle = $derived(`grid-template-columns: repeat(${colsPerRow}, 1fr)`);
+  const bytesGridStyle = $derived(`grid-template-columns: repeat(${colsPerRow}, minmax(0, 1fr))`);
 </script>
 
 <div class="panel memory-panel panel-primary">
   <div class="panel-header">
-    <div class="header-left">
-      <span class="ph-title"><span class="accent-dot"></span>{$t("memory.title")}</span>
-      <span class="export-hint">{$t("memory.exportHint")}</span>
-    </div>
+    <span class="ph-title"><span class="accent-dot"></span>{$t("memory.title")}</span>
     <div class="header-right">
-      <label class="follow-toggle">
+      <label class="follow-toggle" title={$t("memory.followPcHint")}>
         <input type="checkbox" bind:checked={followPc} />
         {$t("memory.followPc")}
       </label>
       <div class="goto">
-        <label for="goto" class="goto-label">{$t("memory.goto")}:</label>
-        <input id="goto" bind:value={gotoInput} class="mono" size="6" />
-        <button class="goto-btn" onclick={handleGoto} aria-label={$t("memory.goto")}>
-          <Icon name="arrow-right" size={12} />
+        <button class="hdr-btn" onclick={() => page(-256)} disabled={address === 0} title={$t("memory.prevPage")} aria-label={$t("memory.prevPage")}>
+          <Icon name="chevron-left" size={13} />
+        </button>
+        <input
+          bind:this={gotoEl}
+          bind:value={gotoInput}
+          class="mono"
+          onchange={handleGoto}
+          onfocus={(e) => e.currentTarget.select()}
+          title={$t("memory.gotoHint")}
+          aria-label={$t("memory.goto")}
+          maxlength="5"
+          spellcheck="false"
+        />
+        <button class="hdr-btn" onclick={() => page(256)} disabled={address >= LAST_PAGE} title={$t("memory.nextPage")} aria-label={$t("memory.nextPage")}>
+          <Icon name="chevron-right" size={13} />
         </button>
       </div>
       {#if onClose}
@@ -153,7 +176,7 @@
       {/if}
     </div>
   </div>
-  <div class="panel-body hex-grid" bind:this={gridEl}>
+  <div class="panel-body hex-grid" bind:this={gridEl} style:--cols={colsPerRow}>
     <div class="row header">
       <span class="addr-col">{$t("memory.address")}</span>
       <span class="bytes-hdr" style={bytesGridStyle}>
@@ -174,9 +197,11 @@
               class:has-wp={watchpoints.has(cellAddr)}
               class:changed={isChanged(cellAddr)}
               value={toHex(byte, 2)}
-              onchange={(e) => handleEdit(cellAddr, e)}
+              onchange={(e) => handleEdit(cellAddr, byte, e)}
+              onfocus={(e) => e.currentTarget.select()}
               oncontextmenu={(e) => handleContextMenu(cellAddr, e)}
-              title={$t("memory.watchpointHint")}
+              title={`$${toHex(cellAddr, 4)} · ${$t("memory.watchpointHint")}`}
+              aria-label={`$${toHex(cellAddr, 4)}`}
               maxlength="2"
               spellcheck="false"
             />
@@ -194,27 +219,6 @@
     min-height: 0;
   }
 
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .header-left .ph-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
-
-  .export-hint {
-    font-size: 10px;
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--text-faint);
-  }
-
   .header-right {
     display: flex;
     align-items: center;
@@ -224,48 +228,27 @@
   .follow-toggle {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 10px;
+    gap: 6px;
+    font-size: 11px;
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
+    white-space: nowrap;
     color: var(--text-dim);
     cursor: pointer;
-  }
-
-  .follow-toggle input {
-    accent-color: var(--accent);
   }
 
   .goto {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    text-transform: none;
-    letter-spacing: 0;
-  }
-
-  .goto-label {
-    color: var(--text-faint);
+    gap: 2px;
   }
 
   .goto input {
-    width: 58px;
+    width: 52px;
     padding: 3px 6px;
     font-size: 11px;
-  }
-
-  .goto-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4px 6px;
-    font-size: 11px;
-  }
-
-  .goto-btn :global(.icon) {
-    margin-right: 0;
+    text-align: center;
   }
 
   .hex-grid {
@@ -276,16 +259,24 @@
 
   .row {
     display: grid;
-    grid-template-columns: 54px 1fr 96px;
-    gap: 8px;
+    /* The ASCII column is exactly as wide as its characters (1px letter spacing). */
+    grid-template-columns: 34px minmax(0, 1fr) calc(var(--cols) * (1ch + 1px));
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
     align-items: center;
     height: var(--row-h);
   }
 
   .row.header {
+    position: sticky;
+    top: -6px;
+    z-index: 1;
+    background: var(--bg-1);
     height: auto;
     margin-bottom: 4px;
-    padding-bottom: 4px;
+    padding: 6px 0 4px;
+    margin-top: -6px;
     border-bottom: 1px solid var(--border);
   }
 
@@ -299,6 +290,11 @@
   .addr-col {
     color: var(--text-faint);
     font-size: 11px;
+  }
+
+  .row.header > * {
+    font-family: var(--font-ui);
+    font-size: 10px;
   }
 
   .col-hdr {
@@ -357,18 +353,5 @@
     letter-spacing: 1px;
     white-space: pre;
     overflow: hidden;
-    text-overflow: clip;
-  }
-
-  @media (max-width: 520px) {
-    .row {
-      grid-template-columns: 48px 1fr 64px;
-    }
-    .export-hint {
-      display: none;
-    }
-    .ascii {
-      letter-spacing: 0.5px;
-    }
   }
 </style>

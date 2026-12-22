@@ -27,8 +27,8 @@
 
   /* Text ramp */
   --text: #d6deea;
-  --text-dim: #7e8a9e;
-  --text-faint: #525c6e;
+  --text-dim: #98a4b8;
+  --text-faint: #7a879c;
 
   /* Accent — refined neon green, used sparingly */
   --accent: #4ade80;
@@ -97,9 +97,12 @@
   /* Splitter width — wider on touch for easier grabbing */
   --splitter-w: 10px;
 
+  /* Tick of a checked checkbox (colour = surface, so it reads on the accent) */
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 5' fill='none' stroke='%23090c11' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
   --shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border);
-  --ring: 0 0 0 2px var(--accent-soft);
+  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 
   --motion-instant: 0s;
   --motion-fast: 100ms;
@@ -126,24 +129,24 @@
   --border-glow: #8fbc8f;
 
   --text: #1a2330;
-  --text-dim: #566579;
-  --text-faint: #8793a5;
+  --text-dim: #46546a;
+  --text-faint: #5f6d83;
 
-  --accent: #15a34a;
-  --accent-bright: #0f8a3d;
-  --accent-dim: #0f7a36;
+  --accent: #0f7f3a;
+  --accent-bright: #0c6b30;
+  --accent-dim: #0f7f3a;
   --accent-soft: rgba(21, 163, 74, 0.12);
   --accent-line: rgba(21, 163, 74, 0.32);
 
-  --amber: #b4630a;
+  --amber: #9a5205;
   --accent-amber: var(--amber);
-  --danger: #d63040;
+  --danger: #c42335;
   --danger-soft: rgba(214, 48, 64, 0.10);
   --danger-line: rgba(214, 48, 64, 0.32);
   --info: #2563eb;
   --info-soft: rgba(37, 99, 235, 0.10);
 
-  --changed: #b4630a;
+  --changed: #9a5205;
   --changed-soft: rgba(180, 99, 10, 0.14);
   --added: var(--accent);
   --added-soft: var(--accent-soft);
@@ -162,9 +165,11 @@
   --crt-border: rgba(110, 231, 183, 0.28);
   --crt-scanline: rgba(0, 0, 0, 0.18);
 
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 5' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
   --shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
   --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--border);
-  --ring: 0 0 0 2px var(--accent-soft);
+  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 [data-theme="high-contrast"] {
@@ -185,7 +190,7 @@
 
   --text: #ffffff;
   --text-dim: #cfcfcf;
-  --text-faint: #8a8a8a;
+  --text-faint: #b4b4b4;
 
   --accent: #00ff66;
   --accent-bright: #00ff66;
@@ -222,7 +227,7 @@
 
   --shadow: 0 0 0 1px var(--border-strong);
   --shadow-pop: 0 0 0 2px var(--border-strong);
-  --ring: 0 0 0 2px var(--accent-soft);
+  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 * {
@@ -392,6 +397,51 @@ select.mono {
   font-family: var(--font-mono);
 }
 
+/* Checkboxes follow the theme instead of the white system control. */
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--text-faint);
+  border-radius: 4px;
+  background: var(--bg-0) center / 11px 11px no-repeat;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+input[type="checkbox"]:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  background-image: var(--check-mark);
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* On/off switch for hardware that is added to the machine. */
+input[type="checkbox"].switch {
+  width: 28px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--bg-0) radial-gradient(circle, var(--text-faint) 5px, transparent 5.5px) left 1px center / 13px 13px no-repeat;
+  transition: background-position var(--motion-normal) var(--ease-tactile), background-color var(--motion-normal) ease;
+}
+
+input[type="checkbox"].switch:checked {
+  background-color: var(--accent);
+  background-image: radial-gradient(circle, var(--bg-0) 5px, transparent 5.5px);
+  background-position: right 1px center;
+}
+
 select {
   font-family: var(--font-ui);
   cursor: pointer;
@@ -464,13 +514,17 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .panel-header .ph-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .panel-body {
@@ -518,10 +572,6 @@ select {
   color: var(--accent);
   border-color: var(--accent-line);
   background: var(--accent-soft);
-}
-
-.hdr-btn :global(.icon) {
-  margin-right: 0;
 }
 
 /* Status pill used in status bar */
@@ -590,7 +640,8 @@ select {
   gap: 8px;
   padding: 8px 12px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.35;
 }
 
 .empty-line .ic {

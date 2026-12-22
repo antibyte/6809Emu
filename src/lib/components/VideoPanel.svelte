@@ -215,7 +215,11 @@
   /** Keys sent down to the machine and not yet released. */
   const pressed = new Set<string>();
 
-  const scale = $derived(frame ? fitScale(boxW - 2, boxH - 2, frame.width, frame.height) : 0);
+  /** A narrow dock has no room for the keyboard hint in the header; it goes below the screen. */
+  const hintBelow = $derived(keyboardEnabled && boxW < 420);
+  const scale = $derived(
+    frame ? fitScale(boxW - 2, boxH - 2 - (hintBelow ? 34 : 0), frame.width, frame.height) : 0,
+  );
   const cssWidth = $derived(frame ? frame.width * scale : 0);
   const cssHeight = $derived(frame ? frame.height * scale : 0);
   const details = $derived(
@@ -330,7 +334,7 @@
           <span class="fw mono" title={firmwareLabel}>{firmwareLabel}</span>
         {/if}
         {#if keyboardEnabled}
-          <span class="kbd-hint mono" class:on={focused}>{$t("machine.kbdHint")}</span>
+          <span class="kbd-hint mono" class:on={focused}>{focused ? $t("machine.kbdActive") : $t("machine.kbdHint")}</span>
         {/if}
         <span class="mode mono" title={details}>{modeLabel(frame.mode)}</span>
         <span class="dims mono" title={details}>{frame.cols}×{frame.rows}</span>
@@ -348,8 +352,8 @@
             <path d="M2.5 11.5h11v2.5h-11z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
           </svg>
         </button>
-        <button class="hdr-btn" onclick={() => onGoto(frame.base_addr)} title={fmtAddr(frame.base_addr)} aria-label={$t("machine.ioGoto")}>
-          <Icon name="external" size={13} />
+        <button class="hdr-btn" onclick={() => onGoto(frame.base_addr)} title={`${$t("video.showMemory")} (${fmtAddr(frame.base_addr)})`} aria-label={$t("video.showMemory")}>
+          <Icon name="memory" size={13} />
         </button>
         <button class="hdr-btn" onclick={onFullscreen} title={$t("video.fullscreen")} aria-label={$t("video.fullscreen")}>
           <Icon name="expand" size={13} />
@@ -390,6 +394,9 @@
         style:height="{cssHeight}px"
         aria-label={$t("video.screen")}
       ></canvas>
+      {#if hintBelow}
+        <span class="type-hint" class:on={focused}>{focused ? $t("machine.kbdActive") : $t("machine.kbdHint")}</span>
+      {/if}
     {/if}
   </div>
 </div>
@@ -425,7 +432,7 @@
   }
 
   .video-panel .panel-header .fw {
-    color: var(--text-muted);
+    color: var(--text-dim);
     font-size: 10px;
     max-width: 12rem;
     overflow: hidden;
@@ -461,8 +468,23 @@
     }
   }
 
+  .type-hint {
+    padding: 3px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--crt-border);
+    color: var(--crt-phosphor);
+    font-size: 11px;
+    pointer-events: none;
+  }
+
+  .type-hint.on {
+    background: color-mix(in srgb, var(--crt-phosphor) 16%, transparent);
+  }
+
   .crt-body {
     display: flex;
+    flex-direction: column;
+    gap: 10px;
     align-items: center;
     justify-content: center;
     padding: 10px;

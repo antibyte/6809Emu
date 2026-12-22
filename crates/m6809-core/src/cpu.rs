@@ -1513,8 +1513,7 @@ impl Cpu {
         let result = op(self, value);
         self.set_reg8(reg, result);
         ctx.cycles = cycles;
-        ctx.mnemonic = name.into();
-        ctx.operands = reg8_name(reg).into();
+        ctx.mnemonic = accumulator_mnemonic(name, reg);
     }
 
     pub(crate) fn op_reg_shift<F>(
@@ -1531,23 +1530,20 @@ impl Cpu {
         let result = op(value, &mut self.cc);
         self.set_reg8(reg, result);
         ctx.cycles = cycles;
-        ctx.mnemonic = name.into();
-        ctx.operands = reg8_name(reg).into();
+        ctx.mnemonic = accumulator_mnemonic(name, reg);
     }
 
     fn op_reg_test(&mut self, ctx: &mut StepCtx, name: &str, reg: Reg8, cycles: u32) {
         self.op_tst8(self.get_reg8(reg));
         ctx.cycles = cycles;
-        ctx.mnemonic = name.into();
-        ctx.operands = reg8_name(reg).into();
+        ctx.mnemonic = accumulator_mnemonic(name, reg);
     }
 
     fn op_reg_clr(&mut self, ctx: &mut StepCtx, name: &str, reg: Reg8) {
         let value = self.op_clr8();
         self.set_reg8(reg, value);
         ctx.cycles = 2;
-        ctx.mnemonic = name.into();
-        ctx.operands = reg8_name(reg).into();
+        ctx.mnemonic = accumulator_mnemonic(name, reg);
     }
 
     fn op_ld8_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg8) {
@@ -2189,7 +2185,7 @@ impl Cpu {
         }
         ctx.cycles = cycles;
         ctx.mnemonic = if use_s { "PSHS" } else { "PSHU" }.into();
-        ctx.operands = format!("${postbyte:02X}");
+        ctx.operands = stack_register_list(postbyte, use_s);
     }
 
     fn op_pul(&mut self, mem: &mut Memory, ctx: &mut StepCtx, use_s: bool) {
@@ -2243,7 +2239,7 @@ impl Cpu {
         }
         ctx.cycles = cycles;
         ctx.mnemonic = if use_s { "PULS" } else { "PULU" }.into();
-        ctx.operands = format!("${postbyte:02X}");
+        ctx.operands = stack_register_list(postbyte, use_s);
     }
 
     fn op_tfr(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
@@ -2401,6 +2397,32 @@ fn reg8_name(reg: Reg8) -> &'static str {
         Reg8::B => "B",
         Reg8::Dp => "DP",
     }
+}
+
+/// Mnemonic of an inherent accumulator instruction as the assembler spells it
+/// (`NEG` on A is `NEGA`); names that already carry the register stay as they are.
+fn accumulator_mnemonic(name: &str, reg: Reg8) -> String {
+    let register = reg8_name(reg);
+    if name.ends_with(register) {
+        name.into()
+    } else {
+        format!("{name}{register}")
+    }
+}
+
+/// Register list of a PSH/PUL postbyte in assembler syntax (`A,B,X`).
+fn stack_register_list(postbyte: u8, use_s: bool) -> String {
+    if postbyte == 0 {
+        return "$00".into();
+    }
+    let other_stack = if use_s { "U" } else { "S" };
+    ["CC", "A", "B", "DP", "X", "Y", other_stack, "PC"]
+        .into_iter()
+        .enumerate()
+        .filter(|(bit, _)| postbyte & (1 << bit) != 0)
+        .map(|(_, name)| name)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn tfr_reg_name(code: u8) -> &'static str {

@@ -52,33 +52,39 @@
     }
   });
 
-  const groups = $derived([
-    {
-      label: $t("shortcuts.category.transport"),
-      items: [
-        { key: "F5", label: $t("shortcuts.run") },
-        { key: "Shift+F5", label: $t("shortcuts.pause") },
-        { key: "F10", label: $t("shortcuts.step") },
-        { key: "Ctrl+Shift+F5", label: $t("shortcuts.reset") },
-      ],
-    },
-    {
-      label: $t("shortcuts.category.debug"),
-      items: [
-        { key: "F9", label: $t("shortcuts.breakpoint") },
-        { key: "Ctrl+Enter", label: $t("shortcuts.assemble") },
-      ],
-    },
-    {
-      label: $t("shortcuts.category.ui"),
-      items: [
-        { key: "?", label: $t("shortcuts.open") },
-        { key: "V", label: $t("shortcuts.videoToggle") },
-        { key: "T", label: $t("shortcuts.theme") },
-        { key: "L", label: $t("shortcuts.locale") },
-      ],
-    },
-  ]);
+  const groups = $derived.by(() => {
+    const shift = $t("keys.shift");
+    const ctrl = $t("keys.ctrl");
+    return [
+      {
+        label: $t("shortcuts.category.transport"),
+        items: [
+          { keys: ["F5"], label: $t("toolbar.run") },
+          { keys: [shift, "F5"], label: $t("toolbar.pause") },
+          { keys: ["F10"], label: $t("toolbar.step") },
+          { keys: [ctrl, shift, "F5"], label: $t("toolbar.reset") },
+        ],
+      },
+      {
+        label: $t("shortcuts.category.debug"),
+        items: [
+          { keys: [ctrl, "Enter"], label: $t("toolbar.assemble") },
+          { keys: ["F9"], label: $t("shortcuts.breakpointAtPc") },
+          { keys: [$t("keys.rightClick")], label: $t("shortcuts.lineMenu") },
+          { keys: [$t("keys.rightClick")], label: $t("shortcuts.byteWatch") },
+        ],
+      },
+      {
+        label: $t("shortcuts.category.ui"),
+        items: [
+          { keys: ["V"], label: $t("shortcuts.videoToggle") },
+          { keys: ["T"], label: $t("shortcuts.theme") },
+          { keys: ["L"], label: $t("shortcuts.locale") },
+          { keys: ["?"], label: $t("shortcuts.open") },
+        ],
+      },
+    ];
+  });
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -111,7 +117,7 @@
               {#each group.items as item}
                 <li>
                   <span class="label">{item.label}</span>
-                  <kbd>{item.key}</kbd>
+                  <span class="keys">{#each item.keys as key}<kbd>{key}</kbd>{/each}</span>
                 </li>
               {/each}
             </ul>
@@ -136,7 +142,7 @@
   }
 
   .overlay {
-    width: min(560px, 96vw);
+    width: min(880px, 96vw);
     background: var(--bg-1);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
@@ -172,8 +178,8 @@
   .ov-body {
     padding: 16px;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 20px 28px;
   }
 
   .group h3 {
@@ -197,12 +203,19 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    min-height: 26px;
     font-size: 12.5px;
     color: var(--text-dim);
   }
 
   .group li .label {
     color: var(--text);
+  }
+
+  .keys {
+    display: inline-flex;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   kbd {

@@ -48,7 +48,7 @@
             {fmtAddr(entry.address)}
           </button>
           <span class="text mono">{entry.text || "—"}</span>
-          <button class="remove" onclick={() => onRemove(entry.address)} aria-label={$t("breakpoints.remove")}>
+          <button class="remove" onclick={() => onRemove(entry.address)} title={$t("breakpoints.remove")} aria-label={$t("breakpoints.remove")}>
             <Icon name="close" size={11} />
           </button>
         </div>
@@ -102,7 +102,7 @@
     display: grid;
     grid-template-columns: 60px 1fr 20px;
     gap: 6px;
-    padding: 3px 10px;
+    padding: 3px 12px;
     align-items: center;
     border-bottom: 1px solid var(--border);
   }

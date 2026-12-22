@@ -66,7 +66,9 @@
       ? $t("machine.coco2")
       : kind === "dragon32"
         ? $t("machine.dragon32")
-        : $t("machine.bare")
+        : kind === "ms_basic"
+          ? $t("machine.msBasic")
+          : $t("machine.bare")
   );
 </script>
 
@@ -89,7 +91,7 @@
           <button class="addr mono" onclick={() => onGoto(reg.address)} title={$t("machine.ioGoto")}>
             {fmtAddr(reg.address)}
           </button>
-          <span class="name">{reg.name}</span>
+          <span class="name" title={reg.name}>{reg.name}</span>
           {#if editing?.index === index}
             <input
               bind:this={editInput}
@@ -152,15 +154,15 @@
 
   .io-entry {
     display: grid;
-    grid-template-columns: 64px 1fr 48px;
-    gap: 6px;
-    padding: 4px 10px;
+    grid-template-columns: 42px 1fr 32px;
+    gap: 8px;
+    padding: 4px 12px;
     align-items: center;
     border-bottom: 1px solid var(--border);
   }
 
   .io-entry:hover {
-    background: var(--accent-soft);
+    background: var(--bg-hover);
   }
 
   .addr {
@@ -200,7 +202,8 @@
   }
 
   .value-edit {
-    background: var(--bg-deep);
+    width: 100%;
+    background: var(--bg-0);
     border: 1px solid var(--accent);
     color: var(--text);
     text-align: right;

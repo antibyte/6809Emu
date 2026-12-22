@@ -368,6 +368,12 @@
       background var(--motion-normal) ease;
   }
 
+  /* Outputs are not clickable, but their level is what one wants to read. */
+  .bit-cell.output:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+
   .bit-cell.input {
     cursor: pointer;
   }
@@ -389,7 +395,7 @@
 
   .bit-num {
     font-family: var(--font-mono);
-    font-size: 8.5px;
+    font-size: 9.5px;
     font-weight: 600;
     color: var(--text-faint);
     letter-spacing: 0.02em;
@@ -423,7 +429,7 @@
 
   .bit-dir {
     font-family: var(--font-mono);
-    font-size: 8px;
+    font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--text-faint);
@@ -452,7 +458,7 @@
   }
 
   .meta-label {
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -533,7 +539,7 @@
 
   .ctl-dir {
     font-family: var(--font-mono);
-    font-size: 8px;
+    font-size: 9.5px;
     font-weight: 700;
     color: var(--accent);
   }
@@ -545,7 +551,7 @@
 
   .flag {
     font-family: var(--font-mono);
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.04em;
     padding: 1px 4px;

@@ -408,7 +408,7 @@
             <Icon name="folder-open" size={12} />{$t("peripherals.insertTape")}
           </button>
           <button class="btn" disabled={busy || !cassette?.loaded} onclick={rewindTape}>
-            <Icon name="reset" size={12} />{$t("peripherals.rewind")}
+            <Icon name="rewind" size={12} />{$t("peripherals.rewind")}
           </button>
           <button class="btn" disabled={busy || !cassette?.loaded} onclick={ejectTape}>
             <Icon name="export" size={12} />{$t("peripherals.eject")}
@@ -614,7 +614,7 @@
     color: var(--text-faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
   }
 
@@ -644,7 +644,7 @@
   }
 
   .chip {
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
     color: var(--text-dim);
     background: var(--bg-1);
@@ -749,7 +749,7 @@
 
   .hint {
     color: var(--text-faint);
-    font-size: 9.5px;
+    font-size: 10px;
     line-height: 1.4;
   }
 

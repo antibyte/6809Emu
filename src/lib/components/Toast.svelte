@@ -1,9 +1,10 @@
 <script lang="ts">
   import { toasts, dismissToast } from "../toast";
+  import { t } from "../i18n";
   import Icon from "./Icon.svelte";
 
   const iconFor = (type: string) =>
-    type === "success" ? "run" : type === "error" ? "close" : type === "warning" ? "flag" : "terminal";
+    type === "success" ? "check" : type === "error" ? "close" : type === "warning" ? "flag" : "info";
 </script>
 
 <div class="toast-container" aria-live="polite">
@@ -11,7 +12,7 @@
     <div class="toast" class:success={toast.type === "success"} class:error={toast.type === "error"} class:warning={toast.type === "warning"} class:info={toast.type === "info"}>
       <span class="ic"><Icon name={iconFor(toast.type)} size={13} /></span>
       <span class="msg">{toast.message}</span>
-      <button class="dismiss" onclick={() => dismissToast(toast.id)} aria-label="Dismiss">×</button>
+      <button class="dismiss" onclick={() => dismissToast(toast.id)} aria-label={$t("onboarding.dismiss")}><Icon name="close" size={12} /></button>
     </div>
   {/each}
 </div>
@@ -87,9 +88,8 @@
   .dismiss {
     background: none;
     border: none;
-    padding: 0 4px;
-    font-size: 18px;
-    line-height: 1;
+    display: inline-flex;
+    padding: 5px;
     color: var(--text-dim);
     flex-shrink: 0;
   }

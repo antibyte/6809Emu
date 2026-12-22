@@ -1,12 +1,16 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { DisasmLine } from "../types";
   import { t } from "../i18n";
+  import Icon from "./Icon.svelte";
   import { fmtAddr, fmtBytes } from "../format";
 
   let {
     lines,
     pc,
     running = false,
+    focus = null,
+    onShowPc,
     onToggleBreakpoint,
     onSetPc,
     onRunTo,
@@ -15,6 +19,9 @@
     lines: DisasmLine[];
     pc: number;
     running?: boolean;
+    /** Address to bring into view and mark briefly (a new object each time). */
+    focus?: { addr: number } | null;
+    onShowPc: () => void;
     breakpoints: Set<number>;
     onToggleBreakpoint: (addr: number) => void;
     onSetPc: (addr: number) => void;
@@ -23,6 +30,8 @@
 
   let scrollContainer: HTMLDivElement | undefined = $state();
   let menu: { x: number; y: number; addr: number } | null = $state(null);
+  let menuEl: HTMLDivElement | undefined = $state();
+  let marked = $state<number | null>(null);
 
   function openMenu(addr: number, e: MouseEvent) {
     e.preventDefault();
@@ -47,19 +56,59 @@
     else onRunTo(addr);
   }
 
+  function onMenuKeydown(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(menuEl?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(at + step + items.length) % items.length]?.focus();
+  }
+
+  $effect(() => {
+    menuEl?.querySelector("button")?.focus();
+  });
+
+  // Follow the PC, also when the lines for it arrive only after the PC itself
+  // (machine change, jump out of the listed range). Other refreshes of the same
+  // range leave the scroll position alone.
+  const firstAddress = $derived(lines[0]?.address);
+  let shownFirst: number | undefined;
   $effect(() => {
     pc;
+    const newRange = firstAddress !== shownFirst;
+    shownFirst = firstAddress;
     if (!scrollContainer) return;
     const el = scrollContainer.querySelector(".line.pc");
-    el?.scrollIntoView({ block: "nearest", behavior: running ? "auto" : "smooth" });
+    el?.scrollIntoView({ block: "nearest", behavior: running || newRange ? "auto" : "smooth" });
+  });
+
+  // Jump target from the breakpoint list or the trace: show it and mark it for a moment.
+  $effect(() => {
+    const target = focus;
+    if (!target) return;
+    marked = target.addr;
+    void tick().then(() => {
+      scrollContainer?.querySelector(".line.marked")?.scrollIntoView({ block: "center" });
+    });
+    const timer = setTimeout(() => (marked = null), 1500);
+    return () => clearTimeout(timer);
   });
 </script>
 
-<svelte:window onclick={closeMenu} />
+<svelte:window
+  onclick={closeMenu}
+  onkeydown={(e) => {
+    if (menu && e.key === "Escape") closeMenu();
+  }}
+/>
 
 <div class="panel disasm-panel panel-primary">
   <div class="panel-header">
     <span class="ph-title"><span class="accent-dot"></span>{$t("disasm.title")}</span>
+    <button class="hdr-btn" onclick={onShowPc} title={$t("disasm.showPc")} aria-label={$t("disasm.showPc")}>
+      <Icon name="target" size={14} />
+    </button>
   </div>
   <div class="panel-body lines" bind:this={scrollContainer}>
     {#each lines as line}
@@ -68,6 +117,7 @@
         class="line"
         class:pc={line.address === pc}
         class:has-bp={breakpoints.has(line.address)}
+        class:marked={line.address === marked}
         oncontextmenu={(e) => openMenu(line.address, e)}
       >
         <button
@@ -77,7 +127,7 @@
           aria-label={$t("disasm.breakpoint")}
           aria-pressed={breakpoints.has(line.address)}
         >
-          {breakpoints.has(line.address) ? "●" : "○"}
+          <span class="dot"></span>
         </button>
         <span class="addr mono">{fmtAddr(line.address)}</span>
         <span class="bytes mono">{fmtBytes(line.bytes)}</span>
@@ -92,6 +142,9 @@
     class="ctx-menu"
     style="left: {menu.x}px; top: {menu.y}px;"
     role="menu"
+    tabindex="-1"
+    bind:this={menuEl}
+    onkeydown={onMenuKeydown}
   >
     <button role="menuitem" onclick={() => handleAction("bp")}>
       {$t("disasm.ctxBreakpoint")}
@@ -126,6 +179,8 @@
     align-items: center;
     border-left: 2px solid transparent;
     min-height: var(--row-h);
+    /* Keep a few rows of context above and below the PC while stepping. */
+    scroll-margin-block: calc(var(--row-h) * 3);
     transition: background var(--motion-fast) ease;
   }
 
@@ -138,6 +193,11 @@
     border-left-color: var(--pc-border);
   }
 
+  .line.marked {
+    background: var(--info-soft);
+    border-left-color: var(--info);
+  }
+
   .line.pc .text {
     color: var(--accent);
     font-weight: 600;
@@ -147,15 +207,25 @@
     color: var(--accent);
   }
 
+  .bp .dot {
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+
   .line.has-bp .bp {
     color: var(--danger);
+  }
+
+  .line.has-bp .bp .dot {
+    background: currentColor;
   }
 
   .bp {
     background: none;
     border: none;
     padding: 0;
-    font-size: 11px;
     color: var(--text-faint);
     width: 20px;
     height: 20px;
@@ -179,7 +249,7 @@
 
   .bytes {
     color: var(--amber);
-    opacity: 0.65;
+    opacity: 0.85;
     font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;

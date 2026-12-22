@@ -10,6 +10,7 @@
     icon = undefined,
     active = false,
     align = "left",
+    kind = "menu",
     children,
   }: {
     label: string;
@@ -18,6 +19,8 @@
     icon?: IconName;
     active?: boolean;
     align?: "left" | "right";
+    /** "menu": list of commands; "panel": form controls, stays open while they are used. */
+    kind?: "menu" | "panel";
     children: import("svelte").Snippet;
   } = $props();
 
@@ -49,10 +52,25 @@
   }
 
   function onPopoverClick(e: MouseEvent) {
-    const el = e.target as HTMLElement;
-    if (el.closest("button.menu-item:not(:disabled)")) close();
-    else if (el.closest("label.menu-item.check:not(.disabled)")) close();
+    if (kind === "menu" && (e.target as HTMLElement).closest("button.menu-item:not(:disabled)")) close();
   }
+
+  /** Arrow keys walk through the entries (form fields keep their own arrow keys). */
+  function onPopoverKeydown(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = e.target as HTMLElement;
+    if (target.matches("select, input:not([type=checkbox])")) return;
+    const items = [...(popover?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled)") ?? [])];
+    if (items.length === 0) return;
+    e.preventDefault();
+    const at = items.indexOf(target);
+    const next = e.key === "ArrowDown" ? at + 1 : at < 0 ? items.length - 1 : at - 1;
+    items[(next + items.length) % items.length].focus();
+  }
+
+  $effect(() => {
+    if (open) popover?.focus();
+  });
 </script>
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onKeydown} />
@@ -63,7 +81,7 @@
   onclick={toggle}
   aria-label={label}
   title={label}
-  aria-haspopup="true"
+  aria-haspopup={kind === "menu" ? "menu" : "dialog"}
   aria-expanded={open}
   bind:this={trigger}
 >
@@ -82,9 +100,11 @@
     class:align-right={align === "right"}
     bind:this={popover}
     transition:fade={{ duration: 100 }}
-    role="menu"
+    role={kind === "menu" ? "menu" : "dialog"}
+    aria-label={label}
     tabindex="-1"
     onclick={onPopoverClick}
+    onkeydown={onPopoverKeydown}
   >
     {@render children()}
   </div>
@@ -134,6 +154,9 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    max-height: calc(100dvh - var(--header-h) - 40px);
+    overflow-y: auto;
+    outline: none;
   }
 
   .popover.align-right {
@@ -172,11 +195,12 @@
   }
 
   .popover :global(.menu-label) {
-    font-size: 10px;
+    font-size: 10.5px;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--text-faint);
-    padding: 4px 10px 2px;
+    padding: 6px 10px 2px;
   }
 
   .popover :global(.field) {
@@ -192,11 +216,17 @@
     color: var(--text-dim);
   }
 
-  .popover :global(.field input),
+  .popover :global(.field input:not([type="checkbox"])),
   .popover :global(.field select) {
-    width: 130px;
+    width: 150px;
+    height: 26px;
     font-size: 12px;
-    padding: 4px 8px;
+    padding: 0 8px;
+  }
+
+  .popover :global(.field select) {
+    padding-right: 24px;
+    text-overflow: ellipsis;
   }
 
   @media (max-width: 480px) {
@@ -211,7 +241,7 @@
     .popover :global(.field .lk) {
       font-size: 10px;
     }
-    .popover :global(.field input),
+    .popover :global(.field input:not([type="checkbox"])),
     .popover :global(.field select) {
       width: 100%;
     }
