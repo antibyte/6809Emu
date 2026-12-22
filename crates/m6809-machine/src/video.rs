@@ -1,10 +1,11 @@
-//! Video frame DTO for the frontend: the MC6847 / SAM field rendered by
-//! [`crate::vdg`] as a palette-indexed framebuffer.
+//! Video frame DTOs for the frontend, palette-indexed framebuffers: the MC6847 /
+//! SAM field rendered by [`crate::vdg`], and the picture of [`crate::vdp`].
 
 use m6809_core::Emulator;
 use serde::{Deserialize, Serialize};
 
 use crate::vdg::{self, VdgInputs};
+use crate::vdp::{self, VdpFrame};
 
 /// One rendered VDG field.
 ///
@@ -96,27 +97,84 @@ pub fn frame_from_ram(ram: &[u8; 0x10000], inputs: VdgInputs) -> VideoFrameDto {
     dto
 }
 
-/// Cheap 64-bit hash (FxHash-style rotate / xor / multiply over 8-byte
-/// words) of the raw pixels and the other DTO fields. Every step is a
-/// bijection of the state, so changing any single word changes the result.
-fn frame_hash(pixels: &[u8], dto: &VideoFrameDto) -> String {
-    const K: u64 = 0x517C_C1B7_2722_0A95;
-    struct Hasher(u64);
-    impl Hasher {
-        fn word(&mut self, w: u64) {
-            self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(K);
-        }
-        fn bytes(&mut self, bytes: &[u8]) {
-            self.word(bytes.len() as u64);
-            let mut words = bytes.chunks_exact(8);
-            for w in &mut words {
-                self.word(u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]));
-            }
-            for &b in words.remainder() {
-                self.word(u64::from(b));
-            }
+/// The last complete picture of the TMS9918A, with the common fields of
+/// [`VideoFrameDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VdpFrameDto {
+    pub width: u16,
+    pub height: u16,
+    pub active_x: u16,
+    pub active_y: u16,
+    pub active_width: u16,
+    pub active_height: u16,
+    /// Base64 of the colour numbers 0-15, one byte per pixel.
+    pub pixels: String,
+    pub palette: Vec<String>,
+    /// "Graphics 1", "Graphics 2", "Text", "Multicolour"; "off" while blanked.
+    pub mode: String,
+    /// Characters or pixels of the mode.
+    pub cols: u16,
+    pub rows: u16,
+    /// Changes with the picture and with every register.
+    pub hash: String,
+    /// The program has switched the display on.
+    pub display_on: bool,
+    pub registers: [u8; 8],
+}
+
+impl From<VdpFrame> for VdpFrameDto {
+    fn from(frame: VdpFrame) -> Self {
+        let mut h = Hasher(0);
+        h.bytes(&frame.pixels);
+        h.bytes(&frame.registers);
+        let (mode, cols, rows) = frame.mode();
+        Self {
+            width: vdp::FRAME_WIDTH as u16,
+            height: vdp::FRAME_HEIGHT as u16,
+            active_x: vdp::BORDER_X as u16,
+            active_y: vdp::BORDER_Y,
+            active_width: vdp::ACTIVE_WIDTH as u16,
+            active_height: vdp::ACTIVE_LINES,
+            pixels: base64_encode(&frame.pixels),
+            palette: vdp::palette()
+                .iter()
+                .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+                .collect(),
+            mode: mode.into(),
+            cols,
+            rows,
+            hash: format!("{:016x}", h.0),
+            display_on: frame.display_on(),
+            registers: frame.registers,
         }
     }
+}
+
+/// Cheap 64-bit hash (FxHash-style rotate / xor / multiply over 8-byte
+/// words). Every step is a bijection of the state, so changing any single word
+/// changes the result.
+struct Hasher(u64);
+
+impl Hasher {
+    fn word(&mut self, w: u64) {
+        const K: u64 = 0x517C_C1B7_2722_0A95;
+        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(K);
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.word(bytes.len() as u64);
+        let mut words = bytes.chunks_exact(8);
+        for w in &mut words {
+            self.word(u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]));
+        }
+        for &b in words.remainder() {
+            self.word(u64::from(b));
+        }
+    }
+}
+
+/// Hash of the raw pixels and the other DTO fields.
+fn frame_hash(pixels: &[u8], dto: &VideoFrameDto) -> String {
     let mut h = Hasher(0);
     for w in [
         dto.width,

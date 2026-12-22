@@ -77,6 +77,8 @@ pub fn run() {
             commands::set_ay_config_cmd,
             commands::get_ay_state_cmd,
             commands::set_ay_port_input_cmd,
+            commands::set_vdp_config_cmd,
+            commands::get_vdp_frame,
             commands::get_speech_config_cmd,
             commands::set_speech_config_cmd,
             commands::get_speech_state_cmd,

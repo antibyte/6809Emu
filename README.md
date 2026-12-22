@@ -30,8 +30,11 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
   `.vdk` and `.dmk` images; motor and head steps can be heard (can be switched off)
 - NitrOS-9 Level 1 (OS-9) boots on the CoCo 2 with one click
 - TaskDOS, a small multitasking DOS made for this emulator: four screens, a file
-  manager with two windows, editor, assembler and disassembler, all in 6809
-  assembly
+  manager with two windows, editor, assembler and disassembler and two games,
+  all in 6809 assembly
+- Optional TMS9918A video display processor with 16 KB of its own memory, 15
+  colours and 32 sprites (MMIO `$FF70`), emulated register by register and drawn
+  line by line
 - MC6850 ACIA (divide/word select, overrun, TDR + shift register) and
   AY-3-8910 PSG (all envelope shapes, measured volume curve)
 - Register viewer with editable values and condition flags
@@ -52,7 +55,7 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
 
 1. Start the app (`npm run tauri:dev`)
 2. In **Setup**, choose **TRS-80 CoCo 2** or **Dragon 32**
-3. Open the **VDG Screen** panel and click the screen (keyboard capture)
+3. Open the **Screen** panel and click the screen (keyboard capture)
 4. Press **Run** — cold start should show the BASIC banner and `OK`
 5. Type BASIC (e.g. `PRINT "HI"` then Enter)
 
@@ -93,8 +96,9 @@ is 8080 code and does not run on a 6809.
 **TaskDOS**
 
 **File → Start TaskDOS** switches to the CoCo 2, inserts the built-in system disk
-in drive 0 and types `DOS`; loading takes about 5 seconds. If drive 1 is empty, it
-gets the disk with the sources of all programs. TaskDOS switches
+in drive 0 and types `DOS`; loading takes about 5 seconds. If drives 1 and 2 are
+empty, they get the disks with the sources of all programs and of the games. It
+also plugs in the TMS9918A video chip. TaskDOS switches
 between up to 12 tasks 60 times a second. Each of its four screens has its own
 command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain one.
 
@@ -114,9 +118,14 @@ command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain on
 - `FORMAT 1 /S` makes another system disk, `BACKUP 0 1` copies a whole disk,
   `CHECK 0` looks for errors in the file tables (`/F` frees lost space, `/R` reads
   every sector).
+- `MUNCH` (a maze full of dots and four spooks) and `BLOCKS` (falling blocks) are
+  games for the video chip. The screen panel shows its picture as soon as a game
+  switches it on. Arrows, Space, P for a pause, Q or BREAK to end. Esc shows the
+  next text screen; the game waits meanwhile.
 - `TYPE README.TXT` describes the system calls for your own programs; `HELLO.ASM`
   is a short example. To change a program, go to the source disk with `1:` and
-  type, for example, `EDIT MC` and `ASM MC`.
+  type, for example, `EDIT MC` and `ASM MC`. The sources of the games are on
+  drive 2, together with `VDP.ASM`, a small library for your own.
 - The disks have the format of Disk BASIC, so `LOAD` and `SAVE` work with them.
   Changes stay in memory until you save the disk.
 
@@ -154,6 +163,29 @@ Microsoft BASIC SBC 1,843,200 Hz. The SAM speed pokes (`POKE 65495,0` /
 time. The run loop follows wall-clock time, so emulation speed and audio stay
 in sync. Timing is instruction-granular: every instruction, interrupt entry
 or wait quantum advances the devices by its exact cycle count.
+
+## Video chip (TMS9918A)
+
+Optional video display processor at `$FF70` (Setup → Video chip; the base address
+can be changed), the chip of the TI-99/4A, MSX and ColecoVision. It has a picture
+of its own beside the one of the MC6847: **VDG | VDP** in the screen panel chooses
+between them, and the panel follows when a program switches the display on or off.
+It works on every machine profile.
+
+| Addr | Write | Read |
+| --- | --- | --- |
+| `$FF70` | byte into the video memory, address + 1 | byte from the video memory (read ahead), address + 1 |
+| `$FF71` | two bytes: address (low, high + `$40` to write), or value, register + `$80` | status: bit 7 end of picture, 6 fifth sprite, 5 sprites touch, 0-4 number of the fifth sprite; clears bits 5-7 and the byte order of the address |
+
+- Graphics 1, Graphics 2, Text and Multicolour mode, also the undocumented mixed
+  modes; sprites of 8 or 16 pixels, magnified or not, at most four per line,
+  early clock, collision and fifth-sprite flags
+- 342 × 262 clocks per picture at 5.369318 MHz (59.92 Hz), drawn line by line, so
+  changes in the middle of a picture are visible
+- The interrupt output goes to CART* on the CoCo 2 and the Dragon (PIA1 CB1, FIRQ)
+  and to /IRQ on the other machines
+- Not emulated: the 4K memory mode, external video, and the loss of bytes when a
+  program accesses the memory faster than the chip allows
 
 ## Speech (SP0256-AL2 / CTS256A-AL2)
 
@@ -229,7 +261,7 @@ crates/m6809-core    — CPU, memory, execution engine
 crates/m6809-asm     — Assembler and disassembler
 crates/m6809-machine — CoCo 2 / Dragon 32 / MsBasic machines and chips
                        (PIA, SAM, VDG, ACIA, WD179x floppy controllers,
-                       AY-3-8910, SP0256, CTS256A/TMS7000)
+                       TMS9918A, AY-3-8910, SP0256, CTS256A/TMS7000)
 src-tauri/           — Tauri backend and commands
 src/                 — Svelte frontend
 ```

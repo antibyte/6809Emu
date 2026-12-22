@@ -22,6 +22,7 @@ mod speech_rom;
 mod taskdos;
 mod tms7000;
 mod vdg;
+mod vdp;
 mod video;
 mod wd179x;
 
@@ -41,7 +42,8 @@ pub use mc6850::{AciaConfig, AciaTerminalDto, Acia6850};
 pub use peripherals::{CartridgeStateDto, CassetteStateDto};
 pub use pia6821::{Pia6821, PiaConfig, PiaStateDto};
 pub use speech::{SpeechBox, SpeechConfig, SpeechStateDto};
-pub use video::VideoFrameDto;
+pub use vdp::{Vdp, VdpConfig, VDP_DEFAULT_BASE};
+pub use video::{VdpFrameDto, VideoFrameDto};
 
 pub fn machine_video_frame(emu: &Emulator) -> Option<VideoFrameDto> {
     video::video_frame(emu)
@@ -324,6 +326,28 @@ pub fn set_speech_greeting(emu: &mut m6809_core::Emulator, on: bool) {
     }
 }
 
+// ---- TMS9918A helpers ----
+
+pub fn get_vdp_config(emu: &Emulator) -> VdpConfig {
+    machine_container(emu).map(|c| c.vdp().config()).unwrap_or_default()
+}
+
+pub fn set_vdp_config(emu: &mut Emulator, config: VdpConfig) {
+    if let Some(c) = machine_container_mut(emu) {
+        c.set_vdp_config(config);
+    }
+}
+
+/// The last complete picture of the VDP (`None` while it is not plugged in).
+pub fn vdp_frame(emu: &Emulator) -> Option<VdpFrameDto> {
+    machine_container(emu)?.vdp().frame().map(VdpFrameDto::from)
+}
+
+/// The VDP is plugged in and shows a picture.
+pub fn vdp_display_on(emu: &Emulator) -> bool {
+    machine_container(emu).is_some_and(|c| c.vdp().display_on())
+}
+
 // ---- CoCo / Dragon board peripherals ----
 
 /// Board sound (6-bit DAC / single-bit sound) at `AUDIO_SAMPLE_RATE` since the last drain.
@@ -552,10 +576,10 @@ pub fn disk_mark_saved(
     disk_state_or_error(emu)
 }
 
-/// Restart the CoCo 2 with `disks` in the first drives; `DOS` boots drive 0.
-fn boot_disks(emu: &mut Emulator, disks: Vec<DiskImage>) -> Result<DiskStateDto, String> {
+/// Restart the CoCo 2 with `disks` in their drives; `DOS` boots drive 0.
+fn boot_disks(emu: &mut Emulator, disks: Vec<(usize, DiskImage)>) -> Result<DiskStateDto, String> {
     let c = machine_container(emu).ok_or(NO_DISK_BOARD)?;
-    for (drive, disk) in disks.into_iter().enumerate() {
+    for (drive, disk) in disks {
         c.with_disk(|d| d.insert(drive, Some(disk)));
     }
     let state = disk_set_controller(emu, true)?;
@@ -576,19 +600,30 @@ pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
         .into_iter()
         .collect::<Option<Vec<_>>>()
         .ok_or("Built-in disk image is damaged")?;
-    boot_disks(emu, disks)
+    boot_disks(emu, disks.into_iter().enumerate().collect())
 }
 
 /// Start TaskDOS on the CoCo 2 from a fresh system disk in drive 0. The disks
-/// in the other drives stay; an empty drive 1 gets the disk with the sources.
+/// in the other drives stay; if drive 1 or 2 is empty, it gets the disk with the
+/// sources of the programs or of the games.
+/// The VDP is plugged in where the kernel looks for it.
 pub fn disk_start_taskdos(emu: &mut Emulator) -> Result<DiskStateDto, String> {
     if current_kind(emu) != MachineKind::Coco2 {
         return Err("TaskDOS needs the CoCo 2 profile".into());
     }
-    let mut disks = vec![DiskImage::load("TaskDOS.dsk".into(), &taskdos::system_disk()?)?];
-    if !disk_state_or_error(emu)?.drives[1].loaded {
-        disks.push(DiskImage::load("TaskDOS-Source.dsk".into(), &taskdos::source_disk()?)?);
+    let mut disks = vec![(0, "TaskDOS.dsk", taskdos::system_disk()?)];
+    let drives = disk_state_or_error(emu)?.drives;
+    if !drives[1].loaded {
+        disks.push((1, "TaskDOS-Source.dsk", taskdos::source_disk()?));
     }
+    if !drives[2].loaded {
+        disks.push((2, "TaskDOS-Games.dsk", taskdos::games_disk()?));
+    }
+    let disks = disks
+        .into_iter()
+        .map(|(drive, name, file)| Ok((drive, DiskImage::load(name.into(), &file)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    set_vdp_config(emu, VdpConfig { enabled: true, ..VdpConfig::default() });
     boot_disks(emu, disks)
 }
 
@@ -679,6 +714,8 @@ pub struct MachineStateDto {
     #[serde(default)]
     pub speech: SpeechConfig,
     #[serde(default)]
+    pub vdp: VdpConfig,
+    #[serde(default)]
     pub firmware: Option<FirmwareInfo>,
 }
 
@@ -694,6 +731,7 @@ pub fn machine_state(emu: &Emulator) -> MachineStateDto {
     let pia = get_pia_config(emu);
     let ay = get_ay_config(emu);
     let speech = get_speech_config(emu);
+    let vdp = get_vdp_config(emu);
     let firmware = if kind == MachineKind::Bare {
         None
     } else {
@@ -706,6 +744,7 @@ pub fn machine_state(emu: &Emulator) -> MachineStateDto {
         pia,
         ay,
         speech,
+        vdp,
         firmware,
     }
 }
@@ -717,6 +756,75 @@ pub fn restore_machine_io(emu: &mut Emulator, kind_id: &str, state: &serde_json:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Write to a VDP register through the ports.
+    fn vdp_register(emu: &mut Emulator, number: u8, value: u8) {
+        emu.memory.write8(VDP_DEFAULT_BASE + 1, value);
+        emu.memory.write8(VDP_DEFAULT_BASE + 1, 0x80 | number);
+    }
+
+    fn plug_vdp(emu: &mut Emulator) {
+        set_vdp_config(emu, VdpConfig { enabled: true, ..VdpConfig::default() });
+    }
+
+    /// The interrupt of the VDP arrives through CART* (PIA1 CB1) as /FIRQ.
+    #[test]
+    fn vdp_interrupts_the_coco_through_the_cartridge_line() {
+        for kind in [MachineKind::Coco2, MachineKind::Dragon32] {
+            let mut emu = Emulator::new();
+            apply_machine(&mut emu, kind);
+            assert!(vdp_frame(&emu).is_none());
+            assert_eq!(emu.memory.read8(VDP_DEFAULT_BASE + 1), 0xFF);
+            plug_vdp(&mut emu);
+            emu.memory.write8(0xFF23, 0x05); // CB1: falling edge, interrupt on
+            vdp_register(&mut emu, 1, 0xE0);
+            let mut firq = 0;
+            // Two pictures of 57 x 262 cycles each.
+            for _ in 0..2 * 57 * 262 {
+                let io = emu.memory.io.as_mut().unwrap();
+                io.tick(1);
+                assert!(!io.poll_irq());
+                if io.poll_firq() {
+                    firq += 1;
+                    assert_eq!(emu.memory.read8(VDP_DEFAULT_BASE + 1) & 0x80, 0x80);
+                    emu.memory.read8(0xFF22); // acknowledge at the PIA as well
+                }
+            }
+            assert_eq!(firq, 2, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn vdp_interrupts_a_bare_machine_directly() {
+        let mut emu = Emulator::new();
+        apply_machine(&mut emu, MachineKind::Bare);
+        plug_vdp(&mut emu);
+        vdp_register(&mut emu, 1, 0xE0);
+        let io = emu.memory.io.as_mut().unwrap();
+        io.tick(20_000);
+        assert!(io.poll_irq());
+        emu.memory.read8(VDP_DEFAULT_BASE + 1);
+        assert!(!emu.memory.io.as_mut().unwrap().poll_irq());
+    }
+
+    #[test]
+    fn vdp_picture_follows_the_registers() {
+        let mut emu = Emulator::new();
+        apply_machine(&mut emu, MachineKind::Bare);
+        plug_vdp(&mut emu);
+        let off = vdp_frame(&emu).unwrap();
+        assert_eq!((off.mode.as_str(), off.display_on), ("off", false));
+        vdp_register(&mut emu, 1, 0xD0);
+        assert!(vdp_display_on(&emu));
+        let on = vdp_frame(&emu).unwrap();
+        assert_eq!((on.mode.as_str(), on.cols, on.rows), ("Text", 40, 24));
+        assert_ne!(on.hash, off.hash);
+        assert_eq!((on.width, on.height, on.palette.len()), (320, 240, 16));
+        assert_eq!(on.pixels.len(), 320 * 240 / 3 * 4);
+        // All eight registers, the status and the data port are on the I/O panel.
+        let views = machine_state(&emu).io_registers;
+        assert_eq!(views.iter().filter(|r| r.name.starts_with("VDP")).count(), 10);
+    }
 
     #[test]
     fn coco2_io_read_pia() {

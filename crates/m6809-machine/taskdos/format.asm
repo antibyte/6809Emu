@@ -6,7 +6,7 @@
         FDB PEND,START,$1C00
 
 REQ     EQU 0            ; DISK REQUEST: OPERATION,
-DRIVE   EQU 1            ; DRIVE, TRACK, SECTOR,
+DRV     EQU 1            ; DRIVE, TRACK, SECTOR,
 TRACK   EQU 2            ; BUFFER
 SECTOR  EQU 3
 BUFFER  EQU 4
@@ -20,7 +20,7 @@ START   LDA ,X+
         SUBA #'0
         CMPA #3
         BHI USAGE
-        STA <DRIVE
+        STA <DRV
 F1      LDA ,X+          ; /S
         BEQ F2
         CMPA #'S
@@ -28,7 +28,7 @@ F1      LDA ,X+          ; /S
         INC <SYSTEM
 F2      LEAX ASK,PCR
         JSR PUTS
-        LDA <DRIVE
+        LDA <DRV
         ADDA #'0
         JSR PUTC
         LEAX ASK2,PCR

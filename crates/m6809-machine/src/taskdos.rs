@@ -5,8 +5,8 @@
 //! the file system of Disk BASIC (35 tracks, directory on track 17); the kernel
 //! fills tracks 34 and 33, where the DOS command of Disk BASIC finds it.
 //!
-//! A second disk holds the sources of the programs. They also assemble with the
-//! assembler of TaskDOS itself, to the same bytes.
+//! Two more disks hold the sources of the programs and of the games. They also
+//! assemble with the assembler of TaskDOS itself, to the same bytes.
 
 use std::sync::OnceLock;
 
@@ -22,10 +22,11 @@ const DIRECTORY_TRACK: usize = 17;
 /// Granules of the system tracks 33 and 34.
 const SYSTEM_GRANULES: std::ops::Range<usize> = 64..68;
 
-const KERNEL: [&str; 3] = [
+const KERNEL: [&str; 4] = [
     include_str!("../taskdos/kernel.asm"),
     include_str!("../taskdos/files.asm"),
     include_str!("../taskdos/shell.asm"),
+    include_str!("../taskdos/video.asm"),
 ];
 
 /// Files on the source disk: name (type ASM) and text.
@@ -45,12 +46,19 @@ const SOURCES: [(&str, &str); 13] = [
     ("OPTAB", include_str!("../taskdos/optab.asm")),
 ];
 
+/// Files on the disk with the games.
+const GAMES: [(&str, &str); 3] = [
+    ("MUNCH", include_str!("../taskdos/munch.asm")),
+    ("BLOCKS", include_str!("../taskdos/blocks.asm")),
+    ("VDP", include_str!("../taskdos/vdp.asm")),
+];
+
 const README: &str = include_str!("../taskdos/readme.txt");
 
 /// Programs on the disk, assembled from the source of the same name.
-const PROGRAMS: [&str; 12] = [
+const PROGRAMS: [&str; 14] = [
     "MC", "EDIT", "ASM", "DASM", "DUMP", "FIND", "FORMAT", "BACKUP", "CHECK", "CLOCK", "HELLO",
-    "PRIMES",
+    "PRIMES", "MUNCH", "BLOCKS",
 ];
 
 /// Short sources to try things out, on the system disk as well.
@@ -62,10 +70,19 @@ pub fn system_disk() -> Result<Vec<u8>, String> {
     DISK.get_or_init(build_system_disk).clone()
 }
 
-/// The disk with the sources of all programs.
+/// The disk with the sources of the programs.
 pub fn source_disk() -> Result<Vec<u8>, String> {
+    disk_of_texts(&SOURCES)
+}
+
+/// The disk with the sources of the games.
+pub fn games_disk() -> Result<Vec<u8>, String> {
+    disk_of_texts(&GAMES)
+}
+
+fn disk_of_texts(files: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     let mut disk = Disk::new();
-    for (name, text) in SOURCES {
+    for (name, text) in files {
         disk.add(name, "ASM", &text_file(text))?;
     }
     Ok(disk.finish())
@@ -115,24 +132,33 @@ fn system_calls() -> Vec<(&'static str, u16)> {
 }
 
 fn source(name: &str) -> Option<&'static str> {
-    SOURCES.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
+    let mut files = SOURCES.iter().chain(&GAMES);
+    files.find(|(n, _)| *n == name).map(|(_, text)| *text)
 }
 
-fn program(name: &str) -> Result<Vec<u8>, String> {
+/// Source text of a program with its libraries.
+fn full_source(name: &str) -> Result<Vec<&'static str>, String> {
     let text = source(name).ok_or_else(|| format!("{name}: no source"))?;
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines = Vec::new();
     for line in text.lines() {
         match line.trim().strip_prefix("INCLUDE ") {
             Some(file) => {
                 let file = file.trim();
                 let text = source(file).ok_or_else(|| format!("{name}: {file} is missing"))?;
-                lines.extend(text.lines().map(String::from));
+                lines.extend(text.lines());
             }
-            None => lines.push(line.to_string()),
+            None => lines.push(line),
         }
     }
-    lines.extend(system_calls().iter().map(|(call, at)| format!("{call} EQU ${at:04X}")));
-    assemble_as(name, &lines.join("\n"))
+    Ok(lines)
+}
+
+fn program(name: &str) -> Result<Vec<u8>, String> {
+    let mut text = full_source(name)?.join("\n");
+    for (call, at) in system_calls() {
+        text += &format!("\n{call} EQU ${at:04X}");
+    }
+    assemble_as(name, &text)
 }
 
 /// Text as Disk BASIC and TaskDOS store it: lines end with a carriage return.
@@ -210,19 +236,21 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn both_disks_can_be_built() {
-        assert_eq!(system_disk().unwrap().len(), 161_280);
-        assert_eq!(source_disk().unwrap().len(), 161_280);
+    fn all_disks_can_be_built() {
+        for disk in [system_disk(), source_disk(), games_disk()] {
+            assert_eq!(disk.unwrap().len(), 161_280);
+        }
     }
 
     /// The assembler takes the last definition of a label without a word.
     #[test]
     fn labels_are_defined_once() {
-        let sources = [("kernel", KERNEL.concat())]
-            .into_iter()
-            .chain(SOURCES.iter().map(|(name, text)| (*name, text.to_string())));
-        for (name, text) in sources {
-            let mut seen = HashSet::new();
+        let calls: HashSet<String> = system_calls().iter().map(|c| c.0.to_string()).collect();
+        let mut sources = vec![("kernel", KERNEL.concat(), HashSet::new())];
+        for name in PROGRAMS {
+            sources.push((name, full_source(name).unwrap().join("\n"), calls.clone()));
+        }
+        for (name, text, mut seen) in sources {
             for line in text.lines().filter(|l| !l.starts_with([' ', ';'])) {
                 if let Some(label) = line.split_whitespace().next() {
                     assert!(seen.insert(label.to_string()), "{name}: {label} twice");

@@ -185,6 +185,9 @@ pub struct Peripherals {
     /// Created on first use; shares the slot with `cartridge`.
     #[serde(default)]
     disk: Option<DiskController>,
+    /// Another device on the cartridge bus pulls CART* low.
+    #[serde(default)]
+    cart_pulled: bool,
 }
 
 impl Peripherals {
@@ -199,6 +202,7 @@ impl Peripherals {
             cartridge: None,
             cart_q: false,
             disk: None,
+            cart_pulled: false,
         }
     }
 
@@ -273,6 +277,14 @@ impl Peripherals {
 
     /// CART* level (PIA1 CB1).
     pub fn cart_line(&self) -> bool {
+        !self.cart_pulled && self.slot_cart_line()
+    }
+
+    pub fn pull_cart_line(&mut self, low: bool) {
+        self.cart_pulled = low;
+    }
+
+    fn slot_cart_line(&self) -> bool {
         match (self.plugged_disk(), &self.cartridge) {
             (Some(disk), _) => disk.cart_line(),
             (None, Some(c)) if c.autostart => self.cart_q,

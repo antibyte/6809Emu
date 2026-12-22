@@ -64,6 +64,8 @@ export interface TickPayload {
   ay_audio_b64?: string;
   acia?: AciaTerminalState;
   video?: VideoFrame | null;
+  /** Picture of the TMS9918A, when it has changed. */
+  vdp?: VdpFrame | null;
 }
 
 export interface TraceEntry extends StepResult {
@@ -130,6 +132,7 @@ export interface MachineState {
   pia: PiaConfig | null;
   ay: AyConfig;
   speech: SpeechConfig;
+  vdp: VdpConfig;
   firmware?: FirmwareInfo | null;
 }
 
@@ -226,8 +229,8 @@ export interface SpeechState {
   cts_greeting?: boolean;
 }
 
-/** One rendered MC6847 / SAM field (backend `VideoFrameDto`). */
-export interface VideoFrame {
+/** What the pictures of the MC6847 and of the TMS9918A have in common. */
+export interface ScreenFrame {
   /** Framebuffer size in pixels (320 × 240: 256 × 192 active area plus border). */
   width: number;
   height: number;
@@ -240,21 +243,44 @@ export interface VideoFrame {
   pixels: string;
   /** Palette colours ("#rrggbb"), indexed by the pixel values. */
   palette: string[];
-  /** "Text32x16", "SG6", "SG8", "SG12", "SG24", "CG1" … "RG6"; a foreign SAM mode adds "/V<n>". */
+  /** Name of the graphics mode. */
   mode: string;
+  /** Logical resolution: characters for text, elements / pixels otherwise. */
+  cols: number;
+  rows: number;
+  /** Hash of the picture: unchanged hash = identical frame. */
+  hash: string;
+}
+
+/**
+ * One rendered MC6847 / SAM field (backend `VideoFrameDto`). Modes: "Text32x16", "SG6", "SG8",
+ * "SG12", "SG24", "CG1" … "RG6"; a foreign SAM mode adds "/V<n>".
+ */
+export interface VideoFrame extends ScreenFrame {
   /** Video RAM base address (SAM F × 512). */
   base_addr: number;
   /** Bytes of video RAM shown, from base_addr. */
   vram_bytes: number;
-  /** Logical resolution: 32 × 16 characters for text, elements / pixels otherwise. */
-  cols: number;
-  rows: number;
   /** Text decode of an alphanumeric screen (16 × 32); empty for graphics. */
   rows_text: string[];
-  /** Hash of the picture: unchanged hash = identical frame. */
-  hash: string;
   sam_v: number;
   sam_f: number;
   /** PIA1 port B VDG control levels (CSS, GM0-2, A/G). */
   vdg_ctrl: number;
 }
+
+export interface VdpConfig {
+  enabled: boolean;
+  base_addr: number;
+}
+
+/** One picture of the TMS9918A (backend `VdpFrameDto`). */
+export interface VdpFrame extends ScreenFrame {
+  /** The program has switched the display on. */
+  display_on: boolean;
+  /** The eight write-only registers. */
+  registers: number[];
+}
+
+/** Which picture the video panel shows. */
+export type VideoSource = "vdg" | "vdp";

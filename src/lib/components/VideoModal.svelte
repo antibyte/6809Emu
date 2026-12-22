@@ -3,12 +3,14 @@
   import { t } from "../i18n";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
+  import VideoSourceSwitch from "./VideoSourceSwitch.svelte";
   import { fmtAddr } from "../format";
-  import type { VideoFrame } from "../types";
+  import type { ScreenFrame, VdpFrame, VideoFrame, VideoSource } from "../types";
   import {
     FramePainter,
     MouseJoystick,
     fitScale,
+    isBlank,
     isMachineKey,
     joystickAxes,
     keyId,
@@ -18,16 +20,24 @@
 
   let {
     open,
-    frame,
+    vdg,
+    vdp = null,
+    source = "vdg",
+    onSource,
     onClose,
     onGoto,
     keyboardEnabled = true,
   }: {
     open: boolean;
-    frame: VideoFrame | null;
+    /** Picture of the MC6847 (CoCo / Dragon). */
+    vdg: VideoFrame | null;
+    /** Picture of the TMS9918A while it is plugged in. */
+    vdp?: VdpFrame | null;
+    source?: VideoSource;
+    onSource: (source: VideoSource) => void;
     onClose: () => void;
     onGoto: (addr: number) => void;
-    /** Forward typed keys to the machine while the screen has focus (a frame implies CoCo / Dragon). */
+    /** Forward typed keys to the machine while the screen has focus (CoCo / Dragon). */
     keyboardEnabled?: boolean;
   } = $props();
 
@@ -44,6 +54,8 @@
   let focused = $state(false);
   let lastFocused: HTMLElement | null = null;
 
+  const frame = $derived<ScreenFrame | null>(source === "vdp" ? vdp : vdg);
+  const blank = $derived(isBlank(source, vdp));
   const painter = new FramePainter();
   const joystick = new MouseJoystick();
   /** Keys sent down to the machine and not yet released. */
@@ -197,19 +209,26 @@
         <div class="title-group">
           <h2 id="video-modal-title">{$t("machine.videoTitle")}</h2>
           {#if frame}
-            <span class="mode mono">{modeLabel(frame.mode)}</span>
-            <span class="dims mono">{frame.cols}×{frame.rows}</span>
+            <span class="mode mono">{blank ? $t("video.off") : modeLabel(frame.mode)}</span>
+            {#if !blank}
+              <span class="dims mono">{frame.cols}×{frame.rows}</span>
+            {/if}
           {/if}
         </div>
         <div class="actions">
-          {#if frame}
+          {#if vdg && vdp}
+            <VideoSourceSwitch {source} onChange={onSource} />
+          {/if}
+          {#if source === "vdg" && vdg}
             <button
               class="base mono"
-              onclick={() => onGoto(frame.base_addr)}
+              onclick={() => onGoto(vdg.base_addr)}
               title={$t("machine.ioGoto")}
             >
-              {fmtAddr(frame.base_addr)}
+              {fmtAddr(vdg.base_addr)}
             </button>
+          {/if}
+          {#if frame}
             <button
               class="icon-btn"
               class:active={$mouseJoystickEnabled}

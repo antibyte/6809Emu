@@ -92,7 +92,7 @@ fn boot() -> Emulator {
     apply_machine(&mut emu, MachineKind::Coco2);
     disk_start_taskdos(&mut emu).unwrap();
     wait_until(&mut emu, 20, "TaskDOS", at_prompt);
-    assert_eq!(lines(&emu), ["TASKDOS 1.1 - TRY HELP OR MC", "1 0:>"]);
+    assert_eq!(lines(&emu), ["TASKDOS 1.2 - TRY HELP OR MC", "1 0:>"]);
     emu
 }
 
@@ -127,18 +127,18 @@ fn text(emu: &Emulator, drive: usize, name: &str) -> String {
     String::from_utf8(data).unwrap().replace('\r', "\n")
 }
 
-/// Assemble the program from its source on the second disk; the result must be
+/// Assemble the program from its source on the second or third disk; the result must be
 /// the file that the assembler of the emulator has made.
-fn assembles_itself(name: &str, seconds: u64) {
+fn assembles_itself(drive: usize, name: &str, seconds: u64) {
     let mut emu = boot();
     let program = format!("{name}.CMD");
     let expected = file(&emu, 0, &program).unwrap();
     // ASM.CMD is found on drive 0, its files on the current drive.
-    command(&mut emu, "1:", 5);
+    command(&mut emu, &format!("{drive}:"), 5);
     let output = command(&mut emu, &format!("ASM {name}"), seconds);
     assert_eq!(output.len(), 1, "{output:?}");
     assert!(output[0].starts_with(&format!("{} BYTES, ", expected.len())), "{output:?}");
-    assert_eq!(file(&emu, 1, &program).unwrap(), expected);
+    assert_eq!(file(&emu, drive, &program).unwrap(), expected);
 }
 
 /// Disassemble a program into a file and assemble that again.
@@ -152,36 +152,46 @@ fn survives_the_disassembler(name: &str, seconds: u64) {
 
 #[test]
 fn asm_assembles_itself() {
-    assembles_itself("ASM", 70);
+    assembles_itself(1, "ASM", 70);
 }
 
 #[test]
 fn asm_assembles_dasm() {
-    assembles_itself("DASM", 70);
+    assembles_itself(1, "DASM", 70);
 }
 
 #[test]
 fn asm_assembles_edit() {
-    assembles_itself("EDIT", 40);
+    assembles_itself(1, "EDIT", 40);
 }
 
 #[test]
 fn asm_assembles_the_small_tools() {
     for name in ["FORMAT", "DUMP", "BACKUP"] {
-        assembles_itself(name, 20);
+        assembles_itself(1, name, 20);
     }
 }
 
 #[test]
 fn asm_assembles_find_and_check() {
     for name in ["FIND", "CHECK"] {
-        assembles_itself(name, 20);
+        assembles_itself(1, name, 20);
     }
 }
 
 #[test]
 fn asm_assembles_mc() {
-    assembles_itself("MC", 80);
+    assembles_itself(1, "MC", 80);
+}
+
+#[test]
+fn asm_assembles_blocks() {
+    assembles_itself(2, "BLOCKS", 60);
+}
+
+#[test]
+fn asm_assembles_munch() {
+    assembles_itself(2, "MUNCH", 80);
 }
 
 #[test]
@@ -223,7 +233,7 @@ fn output_goes_to_files_and_errors_are_reported() {
     command(&mut emu, "ECHO HELLO DISK >NOTE.TXT", 10);
     assert_eq!(text(&emu, 0, "NOTE.TXT"), "HELLO DISK\n");
     assert_eq!(command(&mut emu, "TYPE NOTE.TXT", 10), ["HELLO DISK"]);
-    assert_eq!(command(&mut emu, "DIR 2:", 10).last().unwrap(), "ERROR: NO DISK");
+    assert_eq!(command(&mut emu, "DIR 3:", 10).last().unwrap(), "ERROR: NO DISK");
     assert_eq!(command(&mut emu, "KILL 99", 10), ["ERROR: NO SUCH TASK"]);
     disk_write_protect(&emu, 0, true).unwrap();
     assert_eq!(command(&mut emu, "ECHO X >NOTE.TXT", 10), ["ERROR: WRITE PROTECTED"]);
@@ -473,6 +483,11 @@ fn select(emu: &mut Emulator, name: &str) {
     panic!("{name} not found:\n{}", screen(emu));
 }
 
+/// The line below the windows of MC shows the size of the selected file.
+fn size_line(emu: &Emulator, name: &str) -> String {
+    format!("0:{name} {} BYTES", file(emu, 0, name).unwrap().len())
+}
+
 #[test]
 fn mc_copies_marked_files_and_asks_before_it_overwrites() {
     let mut emu = boot();
@@ -493,13 +508,14 @@ fn mc_copies_marked_files_and_asks_before_it_overwrites() {
 
     // The same name again: no, then yes with other contents.
     select(&mut emu, "README.TXT");
+    let size = size_line(&emu, "README.TXT");
     for (key, copied) in [("N", false), ("Y", true)] {
         type_text(&mut emu, "5");
         wait_for(&mut emu, "COPY 0:README.TXT TO:", 5);
         answer(&mut emu, "1:HELLO.ASM");
         wait_for(&mut emu, "1:HELLO.ASM EXISTS: Y/N/ALL?", 10);
         type_text(&mut emu, key);
-        wait_for(&mut emu, "0:README.TXT 3", 20);
+        wait_for(&mut emu, &size, 20);
         assert_eq!(file(&emu, 0, "README.TXT") == file(&emu, 1, "HELLO.ASM"), copied);
     }
     type_text(&mut emu, "0");
@@ -565,12 +581,13 @@ fn mc_shows_and_runs_files_and_commands() {
     press(&mut emu, "Enter", "Enter");
     wait_for(&mut emu, "FOUR SCREENS WITH A COMMAND LINE", 10);
     type_text(&mut emu, "B");
-    wait_for(&mut emu, "AND ITS SECOND PAGE", 10);
+    wait_for(&mut emu, "ASM BLOCKS      MAKES A GAME", 10);
     wait_for(&mut emu, "END", 5);
     type_text(&mut emu, "TH");
     wait_for(&mut emu, "0000 5441534B444F5320 TASKDOS", 5);
     type_text(&mut emu, "0");
-    wait_for(&mut emu, "0:README.TXT 3", 5);
+    let size = size_line(&emu, "README.TXT");
+    wait_for(&mut emu, &size, 5);
 
     select(&mut emu, "HELLO.CMD");
     press(&mut emu, "Enter", "Enter");
@@ -682,4 +699,116 @@ fn check_finds_damaged_file_tables() {
     let changed: Vec<usize> = (0..fixed.len()).filter(|&i| fixed[i] != disk[i]).collect();
     assert_eq!(changed.len(), 2);
     assert!(changed.iter().all(|i| (table..table + 68).contains(i)));
+}
+
+fn vdp(emu: &Emulator) -> &Vdp {
+    machine_container(emu).unwrap().vdp()
+}
+
+fn video_text(emu: &Emulator, needle: &str) -> bool {
+    let names = &vdp(emu).vram().unwrap()[0x1800..0x1B00];
+    names.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+/// Start a game, wait for its title and begin; the address of its variables.
+fn play(emu: &mut Emulator, name: &str) -> usize {
+    type_line(emu, name);
+    wait_until(emu, 10, "title", |emu| video_text(emu, "PRESS SPACE") && vdp_display_on(emu));
+    press(emu, "Space", " ");
+    wait_until(emu, 10, "game", |emu| video_text(emu, "SCORE") && vdp_display_on(emu));
+    while emu.cpu.pc >= 0xC000 || emu.cpu.dp == 0 {
+        emu.step();
+    }
+    usize::from(emu.cpu.dp) << 8
+}
+
+#[test]
+fn blocks_can_be_played() {
+    let mut emu = boot();
+    let base = play(&mut emu, "BLOCKS");
+    let row = base + 0x100 + 19 * 10..base + 0x100 + 200;
+    press(&mut emu, "Space", " ");
+    wait_until(&mut emu, 5, "block", |emu| emu.memory.ram[row.clone()].iter().any(|c| *c != 0));
+    // Fill the rest of the last row: it goes when the next block lands.
+    for cell in &mut emu.memory.ram[row.clone()] {
+        *cell = (*cell).max(1);
+    }
+    run_cycles(&mut emu, SECOND / 2);
+    press(&mut emu, "Space", " ");
+    let lines = base + 41;
+    wait_until(&mut emu, 5, "full row", |emu| emu.memory.ram[lines] == 1);
+    assert!(video_text(&emu, "LINES"));
+    for _ in 0..40 {
+        press(&mut emu, "Space", " ");
+        run_cycles(&mut emu, SECOND / 3);
+        if video_text(&emu, "GAME OVER") {
+            break;
+        }
+    }
+    wait_for_video(&mut emu, "GAME OVER");
+    assert_eq!(vdp(&emu).frame().unwrap().fast_accesses, 0);
+    // BREAK gives the chip back.
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    assert!(!vdp_display_on(&emu));
+}
+
+fn wait_for_video(emu: &mut Emulator, needle: &str) {
+    wait_until(emu, 10, needle, |emu| video_text(emu, needle));
+}
+
+#[test]
+fn munch_can_be_played() {
+    const LEFT: usize = 24;
+    const LIVES: usize = 26;
+    const SCORE: usize = 30;
+    const LEVEL: usize = 34;
+    const HERO: usize = 0x80;
+    const SPOOK: usize = 0x90;
+    let mut emu = boot();
+    let base = play(&mut emu, "MUNCH");
+    wait_for_video(&mut emu, "READY!");
+    wait_until(&mut emu, 10, "start", |emu| !video_text(emu, "READY!"));
+    assert_eq!(emu.memory.ram[base + LEFT], 187);
+    // It runs to the left and eats dots.
+    let x = emu.memory.ram[base + HERO];
+    wait_until(&mut emu, 5, "dots", |emu| emu.memory.ram[base + SCORE] >= 0x30);
+    assert!(emu.memory.ram[base + HERO] < x);
+    // A spook on the same spot costs a life.
+    let spot = [emu.memory.ram[base + HERO], emu.memory.ram[base + HERO + 1]];
+    emu.memory.ram[base + SPOOK..base + SPOOK + 2].copy_from_slice(&spot);
+    wait_until(&mut emu, 10, "lost life", |emu| emu.memory.ram[base + LIVES] == 2);
+    wait_for_video(&mut emu, "READY!");
+    wait_until(&mut emu, 10, "start", |emu| !video_text(emu, "READY!"));
+    // The last dot leads to the next maze.
+    emu.memory.ram[base + LEFT] = 1;
+    press(&mut emu, "ArrowRight", "ArrowRight");
+    wait_until(&mut emu, 10, "level 2", |emu| emu.memory.ram[base + LEVEL] == 2);
+    wait_until(&mut emu, 10, "new maze", |emu| emu.memory.ram[base + LEFT] == 187);
+    assert_eq!(vdp(&emu).frame().unwrap().fast_accesses, 0);
+    wait_until(&mut emu, 10, "start", |emu| !video_text(emu, "READY!"));
+    press(&mut emu, "Typed", "Q");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    assert!(!vdp_display_on(&emu));
+}
+
+#[test]
+fn one_program_at_a_time_has_the_video_chip() {
+    let mut emu = boot();
+    play(&mut emu, "BLOCKS");
+    // The game waits without a picture while another screen is in front.
+    press(&mut emu, "Home", "Home");
+    wait_for(&mut emu, "2 0:>", 5);
+    wait_until(&mut emu, 2, "no picture", |emu| !vdp_display_on(emu));
+    assert_eq!(command(&mut emu, "MUNCH", 10).last().unwrap(), "ERROR: IN USE");
+    clear_with(&mut emu, "1");
+    wait_until(&mut emu, 2, "the picture", vdp_display_on);
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    play(&mut emu, "MUNCH");
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+
+    set_vdp_config(&mut emu, VdpConfig { enabled: false, base_addr: VDP_DEFAULT_BASE });
+    assert_eq!(command(&mut emu, "BLOCKS", 10).last().unwrap(), "ERROR: NO VIDEO CHIP");
 }

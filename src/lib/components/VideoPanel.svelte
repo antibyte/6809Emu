@@ -1,7 +1,7 @@
 <script module lang="ts">
   import { writable } from "svelte/store";
   import { setJoystick } from "../machineApi";
-  import type { VideoFrame } from "../types";
+  import type { ScreenFrame, VdpFrame, VideoFrame, VideoSource } from "../types";
 
   // Shared by VideoPanel and VideoModal.
 
@@ -27,7 +27,7 @@
     #paletteKey = "";
     #lut = new Uint32Array(256);
 
-    paint(canvas: HTMLCanvasElement, frame: VideoFrame): void {
+    paint(canvas: HTMLCanvasElement, frame: ScreenFrame): void {
       const { width, height } = frame;
       if (!frame.pixels || !(width > 0) || !(height > 0)) return;
       if (canvas === this.#canvas && frame.hash === this.#hash) return;
@@ -78,6 +78,11 @@
     return mode.replace(/^Text\d+x\d+$/, "Text");
   }
 
+  /** The VDP is plugged in but no program has switched its picture on. */
+  export function isBlank(source: VideoSource, vdp: VdpFrame | null): boolean {
+    return source === "vdp" && vdp?.display_on === false;
+  }
+
   /** Host keys the emulated keyboard never receives: F2–F24 (app shortcuts), Tab (focus). */
   const HOST_KEY = /^(?:Tab|AltGraph|F(?:[2-9]|1\d|2[0-4]))$/;
 
@@ -122,7 +127,7 @@
   export function joystickAxes(
     pointer: { clientX: number; clientY: number },
     canvas: HTMLCanvasElement,
-    frame: VideoFrame,
+    frame: ScreenFrame,
   ): [number, number] {
     const rect = canvas.getBoundingClientRect();
     if (!(rect.width > 0) || !(rect.height > 0)) return [32, 32];
@@ -183,17 +188,27 @@
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import EmptyState from "./EmptyState.svelte";
+  import VideoSourceSwitch from "./VideoSourceSwitch.svelte";
   import { fmtAddr, fmtByte } from "../format";
 
   let {
-    frame,
+    vdg,
+    vdp = null,
+    source = "vdg",
+    onSource,
     keyboardEnabled = false,
     firmwareLabel = "",
     onGoto,
     onFullscreen,
     onClose,
   }: {
-    frame: VideoFrame | null;
+    /** Picture of the MC6847 (CoCo / Dragon). */
+    vdg: VideoFrame | null;
+    /** Picture of the TMS9918A while it is plugged in. */
+    vdp?: VdpFrame | null;
+    /** Which of the two is shown. */
+    source?: VideoSource;
+    onSource: (source: VideoSource) => void;
     keyboardEnabled?: boolean;
     firmwareLabel?: string;
     onGoto: (addr: number) => void;
@@ -210,6 +225,7 @@
   let boxW = $state(0);
   let boxH = $state(0);
 
+  const frame = $derived<ScreenFrame | null>(source === "vdp" ? vdp : vdg);
   const painter = new FramePainter();
   const joystick = new MouseJoystick();
   /** Keys sent down to the machine and not yet released. */
@@ -222,11 +238,13 @@
   );
   const cssWidth = $derived(frame ? frame.width * scale : 0);
   const cssHeight = $derived(frame ? frame.height * scale : 0);
-  const details = $derived(
-    frame
-      ? `${fmtAddr(frame.base_addr)}–${fmtAddr((frame.base_addr + Math.max(frame.vram_bytes, 1) - 1) & 0xffff)} · SAM V=${frame.sam_v} F=${fmtByte(frame.sam_f)} · PIA1 PB=${fmtByte(frame.vdg_ctrl)}`
-      : "",
-  );
+  const details = $derived.by(() => {
+    if (source === "vdp") return vdp ? vdp.registers.map((v, i) => `R${i}=${fmtByte(v)}`).join(" · ") : "";
+    if (!vdg) return "";
+    const end = (vdg.base_addr + Math.max(vdg.vram_bytes, 1) - 1) & 0xffff;
+    return `${fmtAddr(vdg.base_addr)}–${fmtAddr(end)} · SAM V=${vdg.sam_v} F=${fmtByte(vdg.sam_f)} · PIA1 PB=${fmtByte(vdg.vdg_ctrl)}`;
+  });
+  const blank = $derived(isBlank(source, vdp));
 
   $effect(() => {
     const canvas = canvasEl;
@@ -325,19 +343,24 @@
 <svelte:window onblur={handleBlur} />
 <svelte:document onvisibilitychange={handleVisibility} />
 
-<div class="panel video-panel panel-primary">
+<div class="panel video-panel panel-primary" class:two-sources={vdg && vdp}>
   <div class="panel-header">
     <span class="ph-title"><span class="accent-dot"></span>{$t("machine.videoTitle")}</span>
     <div class="ph-actions">
       {#if frame}
+        {#if vdg && vdp}
+          <VideoSourceSwitch {source} onChange={onSource} />
+        {/if}
         {#if firmwareLabel}
           <span class="fw mono" title={firmwareLabel}>{firmwareLabel}</span>
         {/if}
         {#if keyboardEnabled}
           <span class="kbd-hint mono" class:on={focused}>{focused ? $t("machine.kbdActive") : $t("machine.kbdHint")}</span>
         {/if}
-        <span class="mode mono" title={details}>{modeLabel(frame.mode)}</span>
-        <span class="dims mono" title={details}>{frame.cols}×{frame.rows}</span>
+        <span class="mode mono" title={details}>{blank ? $t("video.off") : modeLabel(frame.mode)}</span>
+        {#if !blank}
+          <span class="dims mono" title={details}>{frame.cols}×{frame.rows}</span>
+        {/if}
         <button
           class="hdr-btn"
           class:active={$mouseJoystickEnabled}
@@ -352,9 +375,11 @@
             <path d="M2.5 11.5h11v2.5h-11z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
           </svg>
         </button>
-        <button class="hdr-btn" onclick={() => onGoto(frame.base_addr)} title={`${$t("video.showMemory")} (${fmtAddr(frame.base_addr)})`} aria-label={$t("video.showMemory")}>
-          <Icon name="memory" size={13} />
-        </button>
+        {#if source === "vdg" && vdg}
+          <button class="hdr-btn" onclick={() => onGoto(vdg.base_addr)} title={`${$t("video.showMemory")} (${fmtAddr(vdg.base_addr)})`} aria-label={$t("video.showMemory")}>
+            <Icon name="memory" size={13} />
+          </button>
+        {/if}
         <button class="hdr-btn" onclick={onFullscreen} title={$t("video.fullscreen")} aria-label={$t("video.fullscreen")}>
           <Icon name="expand" size={13} />
         </button>
@@ -458,6 +483,12 @@
 
   @container (max-width: 440px) {
     .video-panel .panel-header .kbd-hint {
+      display: none;
+    }
+  }
+
+  @container (max-width: 440px) {
+    .two-sources .panel-header .dims {
       display: none;
     }
   }

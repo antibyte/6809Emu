@@ -1,4 +1,4 @@
-; TaskDOS 1.1 - a small multitasking DOS for the 64K CoCo 2
+; TaskDOS 1.2 - a small multitasking DOS for the 64K CoCo 2
 ;
 ; The kernel image fills the system tracks 34 and 33. The DOS command of Disk
 ; BASIC loads track 34 to $2600 and jumps to $2602; BOOT moves it to $DB00,
@@ -154,7 +154,7 @@ E_NOTSK EQU 16
         ORG $DB00
 KBASE   FCC "OS"
         LBRA BOOT
-        FCC "TASKDOS 1.1"
+        FCC "TASKDOS 1.2"
 
 ; ---- system calls (names in SYSNAM, same order) ----
 JTAB    JMP EXIT         ; B=code: end the program
@@ -199,6 +199,14 @@ JTAB    JMP EXIT         ; B=code: end the program
         JMP FFIRST       ; X=name with * and ?: start a search
         JMP FNEXT        ; > X=directory entry; carry: B=0 no more, else error
                          ; both use DP:0-19 and the page behind DP
+        JMP VOPEN        ; X=values of the registers 0-7: take the video chip
+        JMP VCLOSE
+        JMP VREG         ; A=value, B=register
+        JMP VWRITE       ; X=memory, U=video address, Y=count
+        JMP VREAD        ; U=video address, X=memory, Y=count
+        JMP VFILL        ; X=video address, Y=count, A=byte
+        JMP VSYNC        ; > A=status
+        JMP HELD         ; > A=1 up, 2 down, 4 left, 8 right, 16 space
 JTEND
 
 ; ---- interrupts ----

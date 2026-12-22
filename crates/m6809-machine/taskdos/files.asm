@@ -519,6 +519,7 @@ EX2     JSR ABORTF
 EX3     LEAU 32,U
         CMPU #FTEND
         BNE EX1
+        JSR VCLOSE
         ORCC #$50
         LDX CURP
         LDS #KSTACK      ; its own stack is freed now
@@ -1397,14 +1398,15 @@ SYSNAM  FCC "EXIT  PUTC  PUTS  PUTNL PUTHEXPUTDECGETC  KEY   GETLIN"
         FCC "SETCURGETCURSCREENMORE  OPEN  CLOSE FGETC FPUTC FREAD FWRITE"
         FCC "DELETERENAMEDISKIOSPAWN WAIT  KILL  SLEEP YIELD ALLOC FREE  RESIZE"
         FCC "TICKS GETTIMSETTIMPERRORBREAK SYSTAB"
-        FCC "DRIVE ABORT FFIRSTFNEXT ",0
+        FCC "DRIVE ABORT FFIRSTFNEXT "
+        FCC "VOPEN VCLOSEVREG  VWRITEVREAD VFILL VSYNC HELD  ",0
 
 ; Print the message for error B
 PERROR  PSHS D,X
         LDX #ERRM
         JSR PUTS
         DECB
-        CMPB #16
+        CMPB #17
         BLO PE1
         INCB             ; a program's own number
         CLRA
@@ -1424,7 +1426,7 @@ ERRM    FCC "ERROR: ",0
 ERRS    FCC "END OF FILE",0
         FCC "NOT FOUND",0
         FCC "BAD NAME OR VALUE",0
-        FCC "FILE IN USE",0
+        FCC "IN USE",0
         FCC "DISK FULL",0
         FCC "DIRECTORY FULL",0
         FCC "WRITE PROTECTED",0
@@ -1437,3 +1439,4 @@ ERRS    FCC "END OF FILE",0
         FCC "BAD HANDLE",0
         FCC "FILE EXISTS",0
         FCC "NO SUCH TASK",0
+        FCC "NO VIDEO CHIP",0

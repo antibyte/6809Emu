@@ -19,6 +19,8 @@ import type {
   VideoFrame,
   StepResult,
   TickPayload,
+  VdpConfig,
+  VdpFrame,
 } from "./types";
 
 export type { TickPayload };
@@ -316,6 +318,15 @@ export async function getMachineState(): Promise<MachineState> {
 
 export async function getVideoFrame(): Promise<VideoFrame | null> {
   return invoke("get_video_frame");
+}
+
+/** The picture of the TMS9918A; `null` while it is not plugged in. */
+export async function getVdpFrame(): Promise<VdpFrame | null> {
+  return invoke("get_vdp_frame");
+}
+
+export async function setVdpConfig(config: VdpConfig): Promise<MachineState> {
+  return invoke("set_vdp_config_cmd", { config });
 }
 
 export async function getAciaConfig(): Promise<AciaConfig> {

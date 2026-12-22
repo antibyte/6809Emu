@@ -46,6 +46,7 @@
     onAciaStrictRxChange = () => {},
     onCycleTheme,
     onToggleLocale,
+    boardAvailable,
     videoAvailable,
     videoActive,
     onToggleVideo,
@@ -68,6 +69,10 @@
     onSpeechToggle,
     speechBase,
     onSpeechBaseChange,
+    vdpEnabled,
+    onVdpToggle,
+    vdpBase,
+    onVdpBaseChange,
     diskController = null,
     onDiskControllerToggle = () => {},
     onStartDiskSystem = () => {},
@@ -109,6 +114,8 @@
     onAciaStrictRxChange?: (v: boolean) => void;
     onCycleTheme: () => void;
     onToggleLocale: () => void;
+    /** CoCo 2 or Dragon 32: keyboard, joysticks, cassette, disks. */
+    boardAvailable: boolean;
     videoAvailable: boolean;
     videoActive: boolean;
     onToggleVideo: () => void;
@@ -131,6 +138,10 @@
     onSpeechToggle: (enabled: boolean) => void;
     speechBase: number;
     onSpeechBaseChange: (v: number) => void;
+    vdpEnabled: boolean;
+    onVdpToggle: (enabled: boolean) => void;
+    vdpBase: number;
+    onVdpBaseChange: (v: number) => void;
     /** Floppy controller plugged in; null on machines without one. */
     diskController?: boolean | null;
     onDiskControllerToggle?: (on: boolean) => void;
@@ -154,7 +165,8 @@
 
   /** Panels by screen area. `missing` says why a panel cannot be shown right now. */
   const viewGroups: { label: string; panels: ViewPanel[] }[] = $derived.by(() => {
-    const board = videoAvailable ? undefined : $t("panels.needsBoard");
+    const board = boardAvailable ? undefined : $t("panels.needsBoard");
+    const screen = videoAvailable ? undefined : $t("panels.needsVideo");
     const chip = (on: boolean) => (on ? undefined : $t("panels.needsHardware"));
     return [
       {
@@ -175,7 +187,7 @@
         panels: [
           { id: "disasm", icon: "disasm", label: $t("disasm.title") },
           { id: "asm", icon: "code", label: $t("asm.title") },
-          { id: "video", icon: "video", label: $t("machine.videoTitle"), missing: board },
+          { id: "video", icon: "video", label: $t("machine.videoTitle"), missing: screen },
         ],
       },
       {
@@ -379,6 +391,16 @@
           <label class="field sub">
             <span class="lk">{$t("speech.baseAddr")}</span>
             <input class="mono" value={toHex(speechBase, 4)} disabled={running} onchange={hexInput(onSpeechBaseChange, speechBase)} maxlength="5" spellcheck="false" />
+          </label>
+          {/if}
+          <label class="field">
+            <span class="lk strong">{$t("setup.vdp")}</span>
+            <input class="switch" type="checkbox" role="switch" checked={vdpEnabled} disabled={running} onchange={(e) => onVdpToggle((e.target as HTMLInputElement).checked)} />
+          </label>
+          {#if vdpEnabled}
+          <label class="field sub">
+            <span class="lk">{$t("setup.vdpBase")}</span>
+            <input class="mono" value={toHex(vdpBase, 4)} disabled={running} onchange={hexInput(onVdpBaseChange, vdpBase)} maxlength="5" spellcheck="false" />
           </label>
           {/if}
         </div>

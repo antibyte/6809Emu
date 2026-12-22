@@ -50,7 +50,7 @@
     type PanelId,
     type SidebarSection,
   } from "./lib/layout";
-  import type { AciaConfig, AciaTerminalState, AyConfig, AyState, CpuState, CpuVariant, DisasmLine, MachineInfo, MachineKind, MachineState, PiaConfig, PiaState, SpeechConfig, SpeechState, TraceEntry, VideoFrame } from "./lib/types";
+  import type { AciaConfig, AciaTerminalState, AyConfig, AyState, CpuState, CpuVariant, DisasmLine, MachineInfo, MachineKind, MachineState, PiaConfig, PiaState, SpeechConfig, SpeechState, TraceEntry, VdpConfig, VdpFrame, VideoFrame, VideoSource } from "./lib/types";
   import * as api from "./lib/api";
 
   let cpu = $state<CpuState | null>(null);
@@ -191,9 +191,13 @@ start   LDA  #$42
     pia: null,
     ay: { enabled: false, base_addr: 0xff40, chip_clock_hz: 1_000_000 },
     speech: { enabled: false, base_addr: 0xff50, xtal_hz: 3_120_000, cts_enabled: true },
+    vdp: { enabled: false, base_addr: 0xff70 },
   });
   let aciaEnabled = $state(false);
   let videoFrame = $state<VideoFrame | null>(null);
+  /** Picture of the TMS9918A while it is plugged in. */
+  let vdpFrame = $state<VdpFrame | null>(null);
+  let wantedSource = $state<VideoSource>("vdg");
   let aciaTerminal = $state<AciaTerminalState | null>(null);
   let piaState = $state<PiaState | null>(null);
   let ayState = $state<AyState | null>(null);
@@ -301,7 +305,11 @@ start   LDA  #$42
 
   // ---- Derived panel visibility / stacks ----
 
-  let hasVideo = $derived(machineState.kind === "coco2" || machineState.kind === "dragon32");
+  /** CoCo 2 or Dragon 32: with a screen, a keyboard and drives. */
+  let hasBoard = $derived(machineState.kind === "coco2" || machineState.kind === "dragon32");
+  let vdpEnabled = $derived(machineState.vdp?.enabled ?? false);
+  let hasVideo = $derived(hasBoard || vdpEnabled);
+  let videoSource = $derived<VideoSource>(!vdpFrame ? "vdg" : hasBoard ? wantedSource : "vdp");
 
   /** Smallest useful height (px) of a panel that shares the free space. */
   const SIDEBAR_MIN: Record<SidebarSection, number> = {
@@ -341,7 +349,7 @@ start   LDA  #$42
       pia: visible.pia && piaEnabled,
       ay: visible.ay && ayEnabled,
       speech: visible.speech && speechEnabled,
-      peripherals: visible.peripherals && hasVideo,
+      peripherals: visible.peripherals && hasBoard,
     };
     const items: SidebarItem[] = [];
     let above: SidebarSection | null = null;
@@ -417,7 +425,7 @@ start   LDA  #$42
       { id: "pia", label: $t("pia.title"), show: $layout.visible.pia && (machineState.pia?.enabled ?? false) },
       { id: "ay", label: $t("ay.title"), show: $layout.visible.ay && ayState !== null },
       { id: "speech", label: $t("speech.title"), show: $layout.visible.speech && speechState !== null },
-      { id: "peripherals", label: $t("peripherals.title"), show: $layout.visible.peripherals && hasVideo },
+      { id: "peripherals", label: $t("peripherals.title"), show: $layout.visible.peripherals && hasBoard },
     ].filter((x) => x.show)
   );
 
@@ -489,6 +497,7 @@ start   LDA  #$42
     machineState = await api.getMachineState();
     aciaEnabled = machineState.acia.enabled;
     videoFrame = await api.getVideoFrame();
+    showVdpFrame(await api.getVdpFrame());
     await refreshDisks();
     if (aciaEnabled) {
       aciaTerminal = await api.getAciaTerminal();
@@ -504,6 +513,23 @@ start   LDA  #$42
       await refreshSpeechState();
     } else {
       speechState = null;
+    }
+  }
+
+  /** The video panel follows a program that switches the picture of the VDP on or off. */
+  function showVdpFrame(frame: VdpFrame | null) {
+    const on = frame?.display_on ?? false;
+    if (on !== (vdpFrame?.display_on ?? false)) wantedSource = on ? "vdp" : "vdg";
+    vdpFrame = frame;
+  }
+
+  async function handleVdpConfigChange(patch: Partial<VdpConfig>) {
+    machineState = await api.setVdpConfig({ ...machineState.vdp, ...patch });
+    showVdpFrame(await api.getVdpFrame());
+    if (patch.enabled !== undefined && !hasBoard) {
+      // On a machine without its own screen this is the only picture.
+      setPanel("video", patch.enabled);
+      if (!patch.enabled) showVideoModal = false;
     }
   }
 
@@ -783,6 +809,9 @@ start   LDA  #$42
     }
     if (payload.video !== undefined) {
       videoFrame = payload.video;
+    }
+    if (payload.vdp !== undefined) {
+      showVdpFrame(payload.vdp);
     }
     trace = [
       ...trace.slice(-(traceMaxDisplay - 1)),
@@ -1408,8 +1437,8 @@ start   LDA  #$42
         machineState = result.machine;
         aciaEnabled = machineState.acia.enabled;
         // A machine with a screen shows it; the others have none.
-        setPanel("video", kind === "coco2" || kind === "dragon32");
-        if (kind === "bare" || kind === "ms_basic") showVideoModal = false;
+        setPanel("video", hasVideo);
+        if (!hasVideo) showVideoModal = false;
         if (kind === "ms_basic") {
           setPanel("terminal", true);
         }
@@ -1434,7 +1463,7 @@ start   LDA  #$42
   // ---- Layout actions ----
 
   function handleToggleVideo() {
-    if (machineState.kind !== "coco2" && machineState.kind !== "dragon32") {
+    if (!hasVideo) {
       showToast(translate("machine.videoEmpty"), "info");
       return;
     }
@@ -1756,6 +1785,11 @@ start   LDA  #$42
         } else if (payload.ay_audio && payload.ay_audio.length > 0) {
           playAyAudioChunk(payload.ay_audio);
         }
+        // Pictures come only when they have changed: keep the one of a tick that is skipped.
+        if (pendingTick) {
+          payload.video ??= pendingTick.video;
+          payload.vdp ??= pendingTick.vdp;
+        }
         pendingTick = payload;
         if (!tickRaf) {
           tickRaf = requestAnimationFrame(() => {
@@ -1862,6 +1896,7 @@ start   LDA  #$42
     onAciaStrictRxChange={(v) => void handleAciaConfigChange({ strict_rx: v })}
     onCycleTheme={cycleTheme}
     onToggleLocale={toggleLocale}
+    boardAvailable={hasBoard}
     videoAvailable={hasVideo}
     videoActive={$layout.visible.video}
     onToggleVideo={handleToggleVideo}
@@ -1884,6 +1919,10 @@ start   LDA  #$42
     onSpeechToggle={(enabled) => void handleSpeechConfigChange({ enabled })}
     speechBase={machineState.speech?.base_addr ?? 0xFF50}
     onSpeechBaseChange={(v) => void handleSpeechConfigChange({ base_addr: v })}
+    {vdpEnabled}
+    onVdpToggle={(enabled) => void handleVdpConfigChange({ enabled })}
+    vdpBase={machineState.vdp?.base_addr ?? 0xFF70}
+    onVdpBaseChange={(v) => void handleVdpConfigChange({ base_addr: v })}
   />
 
   <div
@@ -2073,8 +2112,11 @@ start   LDA  #$42
         {/if}
         <section class="video-dock" class:tab-hidden={compactLayout && activeMainTab !== "video"}>
           <VideoPanel
-            frame={videoFrame}
-            keyboardEnabled={hasVideo}
+            vdg={videoFrame}
+            vdp={vdpFrame}
+            source={videoSource}
+            onSource={(source) => (wantedSource = source)}
+            keyboardEnabled={hasBoard}
             firmwareLabel={machineState.firmware?.name ?? ""}
             onGoto={handleMemoryGoto}
             onFullscreen={handleVideoFullscreen}
@@ -2124,7 +2166,7 @@ start   LDA  #$42
             onClose={() => handlePanelClose("speech")}
           />
         </section>
-        {#if hasVideo}
+        {#if hasBoard}
           <section class="compact-panel" class:tab-hidden={activeMainTab !== "peripherals"}>
             <PeripheralsPanel
               kind={machineState.kind}
@@ -2283,8 +2325,11 @@ start   LDA  #$42
 
 <VideoModal
   open={showVideoModal}
-  frame={videoFrame}
-  keyboardEnabled={hasVideo}
+  vdg={videoFrame}
+  vdp={vdpFrame}
+  source={videoSource}
+  onSource={(source) => (wantedSource = source)}
+  keyboardEnabled={hasBoard}
   onClose={() => (showVideoModal = false)}
   onGoto={handleMemoryGoto}
 />

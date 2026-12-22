@@ -848,7 +848,7 @@ IN6     LEAX 1,X
         CMPD #15         ; 5 BITS
         BGT IN7
         CMPD #-16
-        BLT IN8
+        BLT IN7
         TFR B,A
         ANDA #31
         ORA <POST

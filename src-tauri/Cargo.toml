@@ -22,7 +22,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 log = { workspace = true }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt"] }
 base64 = "0.22"
 
 [features]

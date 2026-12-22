@@ -5,6 +5,7 @@ use crate::disk_controller::DiskController;
 use crate::mc6850::{Acia6850, AciaConfig, AciaTerminalDto};
 use crate::pia6821::{Pia6821, PiaConfig, PiaStateDto};
 use crate::speech::{SpeechBox, SpeechConfig, SpeechStateDto};
+use crate::vdp::{Vdp, VdpConfig};
 use crate::basic_rom::{MSBASIC_ACIA_BASE, MSBASIC_ROM_ADDR};
 use crate::peripherals::{CartridgeStateDto, CassetteStateDto, Peripherals};
 use crate::{Coco2Machine, Dragon32Machine, MachineKind};
@@ -24,6 +25,8 @@ pub struct MachineContainer {
     ay: Ay38910,
     #[serde(default)]
     speech: SpeechBox,
+    #[serde(default)]
+    vdp: Vdp,
 }
 
 /// Address decode of the Grant Searle SBC outside RAM and ROM.
@@ -70,6 +73,7 @@ impl MachineContainer {
             pia: None,
             ay: Ay38910::new(AyConfig::default()),
             speech: SpeechBox::new(SpeechConfig::default()),
+            vdp: Vdp::default(),
         }
     }
 
@@ -209,6 +213,16 @@ impl MachineContainer {
     /// CTS256A "O.K." greeting after reset (hardware behaviour) on/off.
     pub fn set_speech_greeting(&mut self, on: bool) {
         self.speech.set_cts_greeting(on);
+    }
+
+    // ---- TMS9918A video display processor ----
+
+    pub fn vdp(&self) -> &Vdp {
+        &self.vdp
+    }
+
+    pub fn set_vdp_config(&mut self, config: VdpConfig) {
+        self.vdp.set_config(config);
     }
 
     /// Drive a control line of the bare-metal 6821 ("ca1" | "ca2" | "cb1" | "cb2").
@@ -379,6 +393,9 @@ impl MemoryIo for MachineContainer {
         if self.ay_at(addr) {
             return Some(self.ay.read(addr));
         }
+        if self.vdp.handles(addr) {
+            return Some(self.vdp.read(addr));
+        }
         match self.msbasic_region(addr) {
             Some(MsBasicRegion::Unmapped) => return Some(0xFF),
             Some(MsBasicRegion::Acia(reg)) => return Some(self.acia.read(reg)),
@@ -404,6 +421,9 @@ impl MemoryIo for MachineContainer {
         }
         if self.ay_at(addr) {
             return Some(self.ay.peek(addr));
+        }
+        if self.vdp.handles(addr) {
+            return Some(self.vdp.peek(addr));
         }
         match self.msbasic_region(addr) {
             Some(MsBasicRegion::Unmapped) => return Some(0xFF),
@@ -433,6 +453,10 @@ impl MemoryIo for MachineContainer {
         }
         if self.ay_at(addr) {
             self.ay.write(addr, value);
+            return IoWriteResult::Consumed;
+        }
+        if self.vdp.handles(addr) {
+            self.vdp.write(addr, value);
             return IoWriteResult::Consumed;
         }
         match self.msbasic_region(addr) {
@@ -489,6 +513,7 @@ impl MemoryIo for MachineContainer {
         }
         regs.extend(self.ay.io_registers());
         regs.extend(self.speech.io_registers());
+        regs.extend(self.vdp.io_registers());
         regs
     }
 
@@ -500,6 +525,12 @@ impl MemoryIo for MachineContainer {
         self.acia.tick(cycles);
         self.ay.tick(cycles);
         self.speech.tick(cycles);
+        if self.vdp.enabled() {
+            self.vdp.tick(cycles, clock_hz);
+            // The interrupt output sits on CART* of the cartridge slot.
+            let irq = self.vdp.irq();
+            self.with_peripherals(|p| p.pull_cart_line(irq));
+        }
         match self.board.as_mut() {
             Some(BoardState::Coco2(m)) => m.board_tick(cycles),
             Some(BoardState::Dragon32(m)) => m.board_tick(cycles),
@@ -515,7 +546,8 @@ impl MemoryIo for MachineContainer {
         irq |= match self.board.as_mut() {
             Some(BoardState::Coco2(m)) => m.board_poll_irq(),
             Some(BoardState::Dragon32(m)) => m.board_poll_irq(),
-            None => false,
+            // Without a cartridge slot it is wired to /IRQ.
+            None => self.vdp.irq(),
         };
         irq
     }
@@ -548,6 +580,7 @@ impl MemoryIo for MachineContainer {
         self.acia.reset();
         self.ay.reset();
         self.speech.reset();
+        self.vdp.reset();
         if let Some(pia) = self.pia.as_mut() {
             pia.reset();
         }

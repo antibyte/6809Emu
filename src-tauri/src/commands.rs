@@ -14,9 +14,10 @@ use m6809_machine::{
     get_acia_config, get_acia_terminal, get_ay_config, get_ay_state, get_pia_config, get_pia_state,
     get_speech_config, get_speech_state, list_machines, machine_clear_keys, machine_host_key_event,
     machine_state, machine_video_frame, restore_machine_io, set_acia_config, set_ay_config,
-    set_pia_config, set_pia_input, set_speech_config, set_speech_greeting, speech_drain_audio,
-    speech_run_until_idle_collect, speech_say_text, AciaConfig, AciaTerminalDto, AyConfig, AyStateDto, MachineInfo, MachineKind,
-    MachineStateDto, PiaConfig, PiaStateDto, SpeechConfig, SpeechStateDto, VideoFrameDto,
+    set_pia_config, set_pia_input, set_speech_config, set_speech_greeting, set_vdp_config,
+    speech_drain_audio, speech_run_until_idle_collect, speech_say_text, vdp_display_on, vdp_frame,
+    AciaConfig, AciaTerminalDto, AyConfig, AyStateDto, MachineInfo, MachineKind,
+    MachineStateDto, PiaConfig, PiaStateDto, SpeechConfig, SpeechStateDto, VdpConfig, VdpFrameDto, VideoFrameDto,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,8 @@ fn encode_audio_f32_base64(samples: &[f32]) -> String {
     B64.encode(bytes)
 }
 
+/// Interval between updates while a VDP picture is shown.
+const VDP_FRAME_MS: u64 = 16;
 /// Release the emulator lock this often so UI/ACIA commands can interleave.
 const RUN_LOCK_BATCH_STEPS: u32 = 2_048;
 /// How far (in frames) emulation may fall behind wall time before the backlog
@@ -174,6 +177,12 @@ pub fn step(state: State<'_, Arc<AppState>>) -> Result<StepResult, String> {
     Ok(result)
 }
 
+/// The timer of tokio rounds up to 15.6 ms on Windows, too coarse for 60 pictures
+/// per second; that of the standard library is accurate to about 1 ms.
+async fn precise_sleep(duration: Duration) {
+    let _ = async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
+}
+
 #[tauri::command]
 pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
     if state.running.swap(true, Ordering::SeqCst) {
@@ -194,6 +203,7 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
         let mut paced_rate = f64::NAN;
         // Only send a video frame when its content changed (~100 KB of JSON each).
         let mut last_video_hash: Option<String> = None;
+        let mut last_vdp_hash: Option<String> = None;
         loop {
             if !state.running.load(Ordering::SeqCst) {
                 break;
@@ -205,7 +215,15 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
                 .lock()
                 .map(|s| s.clone())
                 .unwrap_or_default();
-            let frame_ms = speed.frame_ms.max(1);
+            let vdp_on = match state.emulator.lock() {
+                Ok(emu) => vdp_display_on(&emu),
+                Err(_) => break,
+            };
+            let mut frame_ms = speed.frame_ms.max(1);
+            if vdp_on {
+                // Moving sprites need every picture, not every third one.
+                frame_ms = frame_ms.min(VDP_FRAME_MS);
+            }
             let rate = speed.rate.max(0.01);
             let max_steps = speed.max_steps.max(1);
             if rate != paced_rate {
@@ -277,10 +295,17 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
                     }
                     changed
                 });
-                last.map(|result| (result, emu.get_state(), audio, acia, video, steps))
+                let vdp = vdp_frame(&emu).filter(|frame| {
+                    let changed = last_vdp_hash.as_deref() != Some(frame.hash.as_str());
+                    if changed {
+                        last_vdp_hash = Some(frame.hash.clone());
+                    }
+                    changed
+                });
+                last.map(|result| (result, emu.get_state(), audio, acia, video, vdp, steps))
             };
 
-            if let Some((result, cpu_state, audio, acia, video, steps)) = tick {
+            if let Some((result, cpu_state, audio, acia, video, vdp, steps)) = tick {
                 state.push_trace(result.clone());
                 let mut payload = serde_json::json!({
                     "step": result,
@@ -291,6 +316,9 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
                 // Omitted when unchanged: the UI keeps showing the previous frame.
                 if let Some(video) = video {
                     payload["video"] = serde_json::json!(video);
+                }
+                if let Some(vdp) = vdp {
+                    payload["vdp"] = serde_json::json!(vdp);
                 }
                 if !audio.is_empty() {
                     payload["ay_audio_b64"] = serde_json::json!(encode_audio_f32_base64(&audio));
@@ -307,7 +335,7 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
             let deadline = frame_start + Duration::from_millis(frame_ms);
             let now = Instant::now();
             if deadline > now {
-                tokio::time::sleep(deadline - now).await;
+                precise_sleep(deadline - now).await;
             }
         }
 
@@ -904,6 +932,26 @@ pub fn set_ay_port_input_cmd(
     let port = dto.port.chars().next().unwrap_or('a');
     ay_set_port_input(&emu, port, dto.value);
     Ok(get_ay_state(&emu))
+}
+
+// ---- TMS9918A commands ----
+
+#[tauri::command]
+pub fn set_vdp_config_cmd(
+    config: VdpConfig,
+    state: State<'_, Arc<AppState>>,
+) -> Result<MachineStateDto, String> {
+    state.running.store(false, Ordering::SeqCst);
+    let mut emu = state.emulator.lock().map_err(|e| e.to_string())?;
+    set_vdp_config(&mut emu, config);
+    Ok(machine_state(&emu))
+}
+
+/// The last complete picture (`None` while the VDP is not plugged in).
+#[tauri::command]
+pub async fn get_vdp_frame(state: State<'_, Arc<AppState>>) -> Result<Option<VdpFrameDto>, String> {
+    let emu = state.emulator.lock().map_err(|e| e.to_string())?;
+    Ok(vdp_frame(&emu))
 }
 
 // ---- SP0256 / CTS256 speech commands ----
