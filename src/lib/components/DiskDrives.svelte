@@ -6,6 +6,7 @@
     disks,
     ejectDisk,
     exportDisk,
+    floppySound,
     fromBase64,
     insertBlankDisk,
     insertDisk,
@@ -176,6 +177,11 @@
       </div>
     {/each}
 
+    <label class="plug sound" title={$t("disks.soundHint")}>
+      {$t("disks.sound")}
+      <input class="switch" type="checkbox" role="switch" bind:checked={$floppySound} />
+    </label>
+
     <input
       class="file-input"
       type="file"
@@ -232,6 +238,10 @@
     font-size: 11px;
     color: var(--text-dim);
     cursor: pointer;
+  }
+
+  .sound {
+    justify-content: space-between;
   }
 
   .check {

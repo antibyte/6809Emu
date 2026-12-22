@@ -388,6 +388,8 @@
   "disks.protected": "Write protect",
   "disks.modified": "changed",
   "disks.active": "Drive is running",
+  "disks.sound": "Drive sounds",
+  "disks.soundHint": "Motor, head steps and levers of the drives can be heard while the emulator runs",
   "disks.tracks": "tracks",
   "disks.side": "side",
   "disks.sides": "sides",

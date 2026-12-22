@@ -18,6 +18,7 @@ pub fn run() {
             trace: Mutex::new(Vec::new()),
             run_speed: Mutex::new(state::RunSpeed::default()),
             trace_limit: Mutex::new(200),
+            floppy_sound: AtomicBool::new(true),
         }))
         .invoke_handler(tauri::generate_handler![
             commands::reset_emulator,
@@ -101,6 +102,7 @@ pub fn run() {
             commands::machine_disk_write_protect,
             commands::machine_disk_export,
             commands::machine_disk_mark_saved,
+            commands::set_floppy_sound,
             commands::machine_start_os9,
             commands::machine_start_taskdos,
             commands::set_pia_control_line_cmd,

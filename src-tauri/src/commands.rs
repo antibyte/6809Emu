@@ -7,7 +7,7 @@ use m6809_machine::{
     acia_send_input, apply_machine, ay_drain_audio, ay_set_port_input, board_drain_audio,
     cartridge_eject, cartridge_insert, cartridge_state, cassette_eject, cassette_insert,
     cassette_rewind, cassette_state, cassette_mark_saved, cassette_recording, cassette_use_recording,
-    clear_acia_terminal, disk_eject,
+    clear_acia_terminal, disk_drain_audio, disk_eject,
     disk_export, disk_insert, disk_insert_blank, disk_mark_saved, disk_set_controller,
     disk_start_os9, disk_start_taskdos, disk_state, disk_write_protect, mark_session_saved, DiskStateDto,
     printer_take_output, set_pia_control_line, CartridgeStateDto, CassetteStateDto,
@@ -25,7 +25,7 @@ use tauri::{async_runtime, AppHandle, Emitter, State};
 use crate::state::{AppState, RunSpeed, DEFAULT_E_CLOCK_HZ};
 use std::time::{Duration, Instant};
 
-/// Mix 44.1 kHz mono streams (AY, speech, board DAC) into one, clipping to ±1.
+/// Mix 44.1 kHz mono streams (AY, speech, board DAC, disk drives) into one, clipping to ±1.
 fn mix_audio(streams: Vec<Vec<f32>>) -> Vec<f32> {
     let mut streams: Vec<Vec<f32>> = streams.into_iter().filter(|s| !s.is_empty()).collect();
     if streams.len() <= 1 {
@@ -44,9 +44,15 @@ fn mix_audio(streams: Vec<Vec<f32>>) -> Vec<f32> {
     out
 }
 
-/// Drain every audio source of the machine (AY, speech, board sound).
-fn drain_machine_audio(emu: &mut m6809_core::Emulator) -> Vec<f32> {
+/// Drain every audio source of the machine (AY, speech, board sound, and the
+/// disk drives, which are dropped without `floppy`).
+fn drain_machine_audio(emu: &mut m6809_core::Emulator, floppy: bool) -> Vec<f32> {
+    let mut drives = disk_drain_audio(emu);
+    if !floppy {
+        drives.clear();
+    }
     mix_audio(vec![
+        drives,
         ay_drain_audio(emu),
         speech_drain_audio(emu),
         board_drain_audio(emu),
@@ -176,7 +182,7 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
 
     // Audio produced while paused (single steps, ACIA catch-up) is stale now.
     if let Ok(mut emu) = state.emulator.lock() {
-        let _ = drain_machine_audio(&mut emu);
+        let _ = drain_machine_audio(&mut emu, false);
     }
 
     let state = state.inner().clone();
@@ -261,7 +267,8 @@ pub async fn run_emulator(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
                     Ok(emu) => emu,
                     Err(_) => break,
                 };
-                let audio = drain_machine_audio(&mut emu);
+                let floppy = state.floppy_sound.load(Ordering::Relaxed);
+                let audio = drain_machine_audio(&mut emu, floppy);
                 let acia = get_acia_terminal(&emu);
                 let video = machine_video_frame(&emu).filter(|frame| {
                     let changed = last_video_hash.as_deref() != Some(frame.hash.as_str());
@@ -1249,6 +1256,12 @@ pub fn machine_disk_mark_saved(
     with_emulator(&state, |emu| disk_mark_saved(emu, drive, revision))
 }
 
+/// Let the disk drives be heard or not.
+#[tauri::command]
+pub fn set_floppy_sound(on: bool, state: State<'_, Arc<AppState>>) {
+    state.floppy_sound.store(on, Ordering::Relaxed);
+}
+
 /// Restart the CoCo 2 with the built-in NitrOS-9 disks and boot them.
 #[tauri::command]
 pub fn machine_start_os9(state: State<'_, Arc<AppState>>) -> Result<DiskStateDto, String> {
@@ -1321,6 +1334,25 @@ mod tests {
         assert_eq!(value["line_map"]["3"], 0x0100);
         assert_eq!(value["origin"], 0x0100);
         assert_eq!(value["bytes"], serde_json::json!([0x86, 0x42]));
+    }
+
+    #[test]
+    fn drive_sounds_can_be_switched_off() {
+        // Inserting a disk closes the lever of the drive.
+        let run = |drain: fn(&mut m6809_core::Emulator) -> Vec<f32>| {
+            let mut emu = m6809_core::Emulator::new();
+            apply_machine(&mut emu, MachineKind::Coco2);
+            disk_insert_blank(&mut emu, 0, "disk".into(), true).expect("insert");
+            while emu.cpu.total_cycles < 100_000 {
+                emu.step();
+            }
+            drain(&mut emu)
+        };
+        let board = run(board_drain_audio);
+        assert_eq!(run(|emu| drain_machine_audio(emu, false)), board);
+        let on = run(|emu| drain_machine_audio(emu, true));
+        assert_eq!(on.len(), board.len());
+        assert!(on.iter().zip(&board).any(|(a, b)| (a - b).abs() > 0.1));
     }
 
     #[test]

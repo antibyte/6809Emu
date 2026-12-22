@@ -218,7 +218,7 @@ impl Peripherals {
         } else {
             clock_hz
         };
-        self.sound.advance(cycles, clock);
+        let samples = self.sound.advance(cycles, clock);
         self.cycles += u64::from(cycles);
 
         self.cassette.tick(cycles, clock, pins.pia1_ca2, pins.dac());
@@ -240,6 +240,7 @@ impl Peripherals {
 
         if let Some(disk) = &mut self.disk {
             disk.tick(cycles, clock);
+            disk.render_audio(samples);
         }
 
         self.sound.set_level(board_sound::output_level(&AnalogInputs {
@@ -311,6 +312,11 @@ impl Peripherals {
     /// Board sound at `AUDIO_SAMPLE_RATE` (mono, -1.0..1.0).
     pub fn drain_audio(&mut self) -> Vec<f32> {
         self.sound.drain()
+    }
+
+    /// Sound of the disk drives, sample for sample beside [`Self::drain_audio`].
+    pub fn drain_disk_audio(&mut self) -> Vec<f32> {
+        self.disk.as_mut().map(DiskController::drain_audio).unwrap_or_default()
     }
 
     /// Joystick `port` 0 = right, 1 = left; axes 0..63; button pressed = true.

@@ -388,6 +388,8 @@
   "disks.protected": "Schreibschutz",
   "disks.modified": "geändert",
   "disks.active": "Laufwerk läuft",
+  "disks.sound": "Laufwerksgeräusche",
+  "disks.soundHint": "Motor, Kopfschritte und Hebel der Laufwerke sind zu hören, während der Emulator läuft",
   "disks.tracks": "Spuren",
   "disks.side": "Seite",
   "disks.sides": "Seiten",

@@ -5,6 +5,7 @@ mod board_sound;
 mod cassette;
 mod coco2;
 mod disk_controller;
+mod floppy_sound;
 mod disk_image;
 mod dragon32;
 mod keyboard;
@@ -331,6 +332,12 @@ pub fn board_drain_audio(emu: &mut Emulator) -> Vec<f32> {
         Some(c) => c.board_drain_audio(),
         None => Vec::new(),
     }
+}
+
+/// Mechanical sounds of the disk drives since the last drain, as long as the board
+/// sound of the same time. Empty on machines without disk drives.
+pub fn disk_drain_audio(emu: &Emulator) -> Vec<f32> {
+    machine_container(emu).map(|c| c.disk_drain_audio()).unwrap_or_default()
 }
 
 /// Joystick `port` 0 = right, 1 = left; axes 0..63.

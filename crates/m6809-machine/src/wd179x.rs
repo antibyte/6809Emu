@@ -91,7 +91,7 @@ impl Bus<'_> {
 enum State {
     Idle,
     /// Type I: next step (or the end of stepping) at `due`.
-    Step { restore: bool, single: bool },
+    Step { single: bool },
     /// Type I: settle, then compare the track number.
     Settle,
     /// Search for an ID field; `until` = 0: not started. `Search::index` is
@@ -146,6 +146,9 @@ pub struct Wd179x {
     /// Bytes collected by Write Sector / Write Track, or the raw track that
     /// Read Track returns.
     buffer: Vec<u8>,
+    /// There was a step pulse since the last [`Self::take_step`].
+    #[serde(skip)]
+    stepped: bool,
 }
 
 impl Wd179x {
@@ -169,6 +172,7 @@ impl Wd179x {
             now: 0,
             due: u64::MAX,
             buffer: Vec::new(),
+            stepped: false,
         }
     }
 
@@ -189,6 +193,11 @@ impl Wd179x {
 
     pub fn side(&self) -> bool {
         self.side
+    }
+
+    /// True once after a step pulse.
+    pub fn take_step(&mut self) -> bool {
+        std::mem::take(&mut self.stepped)
     }
 
     pub fn busy(&self) -> bool {
@@ -325,7 +334,7 @@ impl Wd179x {
             0x60 => self.step_in = false,
             _ => {}
         }
-        self.state = State::Step { restore, single };
+        self.state = State::Step { single };
         self.due = self.now + OVERHEAD_NS;
     }
 
@@ -388,7 +397,7 @@ impl Wd179x {
                     self.due = self.next_index(self.now + 1);
                 }
             }
-            State::Step { restore, single } => self.step_event(restore, single, bus),
+            State::Step { single } => self.step_event(single, bus),
             State::Settle => self.search(Purpose::Verify, 0),
             State::Search { purpose, until, found } => {
                 self.search_event(purpose, until, found, bus);
@@ -478,31 +487,36 @@ impl Wd179x {
 
     // ---- Type I -------------------------------------------------------------
 
-    fn step_event(&mut self, restore: bool, single: bool, bus: &mut Bus) {
-        let rate = STEP_NS[usize::from(self.command & 3)];
-        if single {
-            if self.command & 0x10 != 0 {
-                self.track = if self.step_in {
-                    self.track.wrapping_add(1)
-                } else {
-                    self.track.wrapping_sub(1)
-                };
+    /// One turn of the loop in the data sheet's Type I flow chart.
+    fn step_event(&mut self, single: bool, bus: &mut Bus) {
+        if !single {
+            if self.track == self.data {
+                self.end_of_steps(OVERHEAD_NS);
+                return;
             }
-            self.move_head(bus);
-            self.end_of_steps(rate);
-            return;
+            self.step_in = self.data > self.track;
         }
-        if restore && bus.at_track0() {
+        if !single || self.command & 0x10 != 0 {
+            self.track = if self.step_in {
+                self.track.wrapping_add(1)
+            } else {
+                self.track.wrapping_sub(1)
+            };
+        }
+        if !self.step_in && bus.at_track0() {
+            // No command steps out beyond track 0. This ends Restore, and also a
+            // Seek from a made-up track number, which boot loaders use instead.
             self.track = 0;
-        }
-        if self.track == self.data {
             self.end_of_steps(OVERHEAD_NS);
             return;
         }
-        self.step_in = self.data > self.track;
-        self.track = if self.step_in { self.track + 1 } else { self.track - 1 };
         self.move_head(bus);
-        self.due = self.now + rate;
+        let rate = STEP_NS[usize::from(self.command & 3)];
+        if single {
+            self.end_of_steps(rate);
+        } else {
+            self.due = self.now + rate;
+        }
     }
 
     fn move_head(&mut self, bus: &mut Bus) {
@@ -512,6 +526,7 @@ impl Wd179x {
             } else {
                 drive.cylinder.saturating_sub(1)
             };
+            self.stepped = true;
         }
     }
 
@@ -867,6 +882,29 @@ mod tests {
         assert_eq!(rig.read(1), 0);
         assert_eq!(rig.read(0) & (ST_BUSY | ST_TRACK0_LOST), ST_TRACK0_LOST);
         assert!(!rig.fdc.intrq(), "reading the status clears INTRQ");
+    }
+
+    /// Data sheet, Type I flow: "head at track 0 and direction = 0" loads 0 into
+    /// the track register and ends the stepping, whatever the command.
+    #[test]
+    fn no_command_steps_out_beyond_track_0() {
+        let mut rig = Rig::new(FdcModel::Wd1793);
+        // The NitrOS-9 boot loader: Seek from 255 to 0 with the head on 3.
+        rig.write(1, 0xFF);
+        rig.write(3, 0);
+        rig.write(0, 0x10);
+        let (_, ns) = rig.transfer(&[], 3_000);
+        assert!((18 * MS..19 * MS).contains(&ns), "3 steps of 6 ms: {ns}");
+        assert_eq!((rig.drive.cylinder, rig.read(1)), (0, 0));
+        // Step out at track 0, with and without update of the track register.
+        for command in [0x60, 0x70] {
+            rig.fdc.take_step();
+            rig.write(1, 9);
+            rig.write(0, command);
+            rig.transfer(&[], 100);
+            assert_eq!((rig.drive.cylinder, rig.read(1)), (0, 0));
+            assert!(!rig.fdc.take_step());
+        }
     }
 
     #[test]

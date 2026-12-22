@@ -112,10 +112,10 @@ pub(crate) struct BoardSound {
 
 impl BoardSound {
     /// Integrate the current level over `cycles` E cycles at `clock_hz`,
-    /// emitting every completed output sample.
-    pub fn advance(&mut self, cycles: u32, clock_hz: u32) {
+    /// emitting every completed output sample. Returns their number.
+    pub fn advance(&mut self, cycles: u32, clock_hz: u32) -> u32 {
         if cycles == 0 || clock_hz == 0 {
-            return;
+            return 0;
         }
         if self.clock != clock_hz {
             if self.clock != 0 && self.phase != 0 {
@@ -130,6 +130,7 @@ impl BoardSound {
         let per_sample = u64::from(clock_hz);
         let mut remaining = u64::from(cycles) * u64::from(AUDIO_SAMPLE_RATE);
         let level = f64::from(self.level);
+        let mut samples = 0;
         while remaining > 0 {
             let take = remaining.min(per_sample - self.phase);
             self.area += level * take as f64;
@@ -140,8 +141,10 @@ impl BoardSound {
                 self.phase = 0;
                 self.area = 0.0;
                 self.push(sample);
+                samples += 1;
             }
         }
+        samples
     }
 
     pub fn set_level(&mut self, level: f32) {

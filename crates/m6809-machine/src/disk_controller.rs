@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::disk_image::DiskImage;
+use crate::floppy_sound::FloppySound;
 use crate::peripherals::BoardKind;
 use crate::wd179x::{Bus, Drive, FdcModel, Wd179x};
 use m6809_core::IoRegisterView;
@@ -96,6 +97,9 @@ pub struct DiskController {
     /// Remainder of the tick to nanosecond conversion.
     #[serde(default)]
     remainder: u64,
+    /// What the drives sound like.
+    #[serde(skip)]
+    sound: FloppySound,
 }
 
 impl DiskController {
@@ -114,6 +118,7 @@ impl DiskController {
             nmi_level: false,
             nmi_edge: false,
             remainder: 0,
+            sound: FloppySound::default(),
         };
         controller.apply_latch();
         controller
@@ -262,6 +267,7 @@ impl DiskController {
             nmi_level: self.nmi_level,
             nmi_edge: self.nmi_edge,
             remainder: self.remainder,
+            sound: FloppySound::default(),
         }
     }
 
@@ -283,7 +289,27 @@ impl DiskController {
         self.remainder = total % u64::from(hz);
         let ns = total / u64::from(hz);
         self.with_bus(|fdc, bus| fdc.advance(ns, bus));
+        if self.fdc.take_step() {
+            if let Some((i, drive)) = self.selected().and_then(|i| Some((i, self.drives.get(i)?))) {
+                self.sound.step(i, drive.cylinder);
+            }
+        }
         self.update_lines();
+    }
+
+    // ---- sound ------------------------------------------------------------------
+
+    /// Render `samples` samples of what the drives sound like now. The motor
+    /// line goes to all drives.
+    pub fn render_audio(&mut self, samples: u32) {
+        if samples > 0 {
+            let disk = self.drives.iter().any(|d| d.disk.is_some());
+            self.sound.render(samples, self.plugged && self.motor(), disk);
+        }
+    }
+
+    pub fn drain_audio(&mut self) -> Vec<f32> {
+        self.sound.drain()
     }
 
     // ---- lines ------------------------------------------------------------------
@@ -310,6 +336,7 @@ impl DiskController {
 
     pub fn insert(&mut self, drive: usize, disk: Option<DiskImage>) {
         if let Some(d) = self.drives.get_mut(drive) {
+            self.sound.lever(drive, disk.is_some());
             d.disk = disk;
         }
     }
@@ -489,6 +516,44 @@ mod tests {
         assert!(!c.halt(), "no HALT on the Dragon");
         run_until(&mut c, 800_000, |c| c.nmi_level);
         assert!(c.take_nmi());
+    }
+
+    /// Every step of a seek is heard at the moment the head moves.
+    #[test]
+    fn seek_clicks_with_the_head() {
+        let mut c = coco();
+        c.write(0xFF40, 0x29); // drive 0, motor
+        c.render_audio(2 * 44_100);
+        c.drain_audio();
+        c.write(0xFF4B, 6);
+        c.write(0xFF48, 0x13); // seek, 30 ms per track
+        // One sample at a time, for 300 ms.
+        let (mut moves, mut cylinder) = (Vec::new(), 0);
+        for sample in 0..13_230 {
+            c.tick(1, 44_100);
+            if c.state().drives[0].cylinder != cylinder {
+                cylinder = c.state().drives[0].cylinder;
+                moves.push(sample);
+            }
+            c.render_audio(1);
+        }
+        let audio = c.drain_audio();
+        assert_eq!(audio.len(), 13_230);
+        assert_eq!(moves.len(), 6);
+        let peak = |from: usize, len: usize| {
+            audio[from..from + len].iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        for &at in &moves {
+            // 5 ms from the step on against the 5 ms before the next one.
+            assert!(peak(at, 220) > 4.0 * peak(at + 1100, 220), "step at sample {at}");
+        }
+        assert!(moves.windows(2).all(|m| (m[1] - m[0]).abs_diff(1323) <= 1));
+        // Nothing of this is left without the controller.
+        c.plugged = false;
+        c.render_audio(44_100);
+        c.drain_audio();
+        c.render_audio(1000);
+        assert!(c.drain_audio().iter().all(|s| *s == 0.0));
     }
 
     #[test]

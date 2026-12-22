@@ -75,6 +75,28 @@ export const exportDisk = (drive: number) => invoke<DiskFile>("machine_disk_expo
 export const markDiskSaved = (drive: number, revision: number) =>
   change("machine_disk_mark_saved", { drive, revision });
 
+const FLOPPY_SOUND_KEY = "floppySound";
+
+function loadFloppySound(): boolean {
+  try {
+    return localStorage.getItem(FLOPPY_SOUND_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+/** The disk drives can be heard (on by default, persisted). */
+export const floppySound = writable(loadFloppySound());
+
+floppySound.subscribe((on) => {
+  try {
+    localStorage.setItem(FLOPPY_SOUND_KEY, String(on));
+  } catch {
+    /* storage unavailable */
+  }
+  invoke("set_floppy_sound", { on }).catch((e) => console.error("Floppy sound switch failed:", e));
+});
+
 /** Disk operating systems that come with the emulator. */
 export type DiskSystem = "os9" | "taskdos";
 

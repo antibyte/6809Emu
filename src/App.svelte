@@ -197,6 +197,7 @@ start   LDA  #$42
   let aciaTerminal = $state<AciaTerminalState | null>(null);
   let piaState = $state<PiaState | null>(null);
   let ayState = $state<AyState | null>(null);
+  /** Mute button of the AY and speech panels: silences the whole machine. */
   let ayMuted = $state(false);
   let speechState = $state<SpeechState | null>(null);
   let machineChanging = $state(false);
@@ -256,7 +257,8 @@ start   LDA  #$42
   }
 
   function playAyAudioChunk(samples: Float32Array | number[]) {
-    if (ayMuted || samples.length === 0) return;
+    // Without these chips there is no mute button to get the sound back.
+    if ((ayMuted && (ayEnabled || speechEnabled)) || samples.length === 0) return;
     const ctx = ensureAudioCtx();
     if (!ctx || !audioFilter) return;
     if (ctx.state === "suspended") {

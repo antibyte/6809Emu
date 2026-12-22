@@ -27,7 +27,7 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
   ROM cartridges
 - Floppy disks with four drives: WD1793 controller of the CoCo (FD-502) and
   WD2797 of the Dragon, working on real track data; reads and writes `.dsk`,
-  `.vdk` and `.dmk` images
+  `.vdk` and `.dmk` images; motor and head steps can be heard (can be switched off)
 - NitrOS-9 Level 1 (OS-9) boots on the CoCo 2 with one click
 - TaskDOS, a small multitasking DOS made for this emulator: four screens, a file
   manager with two windows, editor, assembler and disassembler, all in 6809
@@ -72,6 +72,8 @@ and the controller exclude each other. Images may be `.dsk`/`.jvc`/`.os9`
 (plain sectors), `.vdk` or `.dmk`. Writes go to the copy in memory; the image
 file itself changes only when you save the disk. Sessions contain the disks. The
 app asks before unsaved disks, tape recordings or source text get lost.
+**Drive sounds** in the panel switches the noise of the drives on or off; it is
+computed from the motor and head movements of the emulated drives, not recorded.
 
 - CoCo 2 (Disk BASIC): `DIR`, `SAVE"NAME"`, `LOAD"NAME"`, `DSKINI0`, `DOS`.
   New disks come formatted. Drives count from 0.

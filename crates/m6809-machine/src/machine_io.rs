@@ -274,6 +274,11 @@ impl MachineContainer {
         }
     }
 
+    /// Mechanical sound of the disk drives since the last drain.
+    pub fn disk_drain_audio(&self) -> Vec<f32> {
+        self.with_peripherals(Peripherals::drain_disk_audio).unwrap_or_default()
+    }
+
     pub fn set_joystick(&self, port: usize, x: u8, y: u8, button: bool) {
         self.with_peripherals(|p| p.set_joystick(port, x, y, button));
     }

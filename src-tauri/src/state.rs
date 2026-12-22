@@ -31,6 +31,8 @@ pub struct AppState {
     pub trace: Mutex<Vec<StepResult>>,
     pub run_speed: Mutex<RunSpeed>,
     pub trace_limit: Mutex<usize>,
+    /// The disk drives can be heard.
+    pub floppy_sound: AtomicBool,
 }
 
 impl AppState {
