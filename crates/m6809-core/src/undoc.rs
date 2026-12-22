@@ -1,4 +1,4 @@
-//! MC6809 undocumented opcode behaviour (MAME m6809.lst / hoglet67 hardware tests).
+//! MC6809 undocumented opcode behaviour (hoglet67 measurements of real chips, MAME).
 
 use crate::addressing::AddrMode;
 use crate::alu::add16;
@@ -149,13 +149,13 @@ impl Cpu {
                 true
             }
 
-            // Store-immediate (consume operand, no memory write)
+            // Store-immediate
             0x87 => {
-                self.op_xst8_imm(mem, ctx, Reg8::A);
+                self.op_xst8_imm(mem, ctx);
                 true
             }
             0xC7 => {
-                self.op_xst8_imm(mem, ctx, Reg8::B);
+                self.op_xst8_imm(mem, ctx);
                 true
             }
             0x8F => {
@@ -185,14 +185,15 @@ impl Cpu {
         ctx
     }
 
+    /// X18: a one-byte instruction. The chip reads the byte that follows (without
+    /// consuming it), ANDs it into CC and shifts the result up by one; masked Z
+    /// also ends up in V.
     pub(crate) fn exec_x18(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
-        let mask = self.fetch_imm8(mem, ctx);
-        let cc_bits = self.cc.bits();
-        let temp = (cc_bits & mask).wrapping_shl(1);
-        self.cc = Flags::from_bits_retain(temp | ((cc_bits & 0x04) >> 1));
+        let masked = self.cc.bits() & mem.read8(self.pc);
+        let z_to_v = (masked & Flags::Z.bits()) >> 1;
+        self.cc = Flags::from_bits_retain((masked << 1) | z_to_v);
         ctx.cycles = 3;
         ctx.mnemonic = "X18".into();
-        ctx.operands = format!("#${mask:02X}");
     }
 
     fn exec_xandcc(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
@@ -201,52 +202,33 @@ impl Cpu {
         ctx.mnemonic = "XANDCC".into();
     }
 
+    /// XRES stacks CC as it is: unlike every other full frame, E is not set.
     fn exec_xres(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
-        ctx.cycles = 19;
-        ctx.mnemonic = "XRES".into();
-        let saved_i = self.cc.contains(Flags::I);
-        let saved_f = self.cc.contains(Flags::F);
-        let target = mem.read16(0xFFFE);
-        self.push_interrupt_frame(mem, true);
-        if !saved_i {
-            self.cc.remove(Flags::I);
-        }
-        if !saved_f {
-            self.cc.remove(Flags::F);
-        }
-        self.pc = target;
+        self.push_all_registers(mem);
+        self.finish_undoc_interrupt(mem, ctx, "XRES", 0xFFFE);
     }
 
     pub(crate) fn exec_xswi2(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
-        ctx.cycles = 19;
-        ctx.mnemonic = "XSWI2".into();
-        let saved_i = self.cc.contains(Flags::I);
-        let saved_f = self.cc.contains(Flags::F);
-        let target = mem.read16(0xFFF4);
-        self.push_interrupt_frame(mem, true);
-        if !saved_i {
-            self.cc.remove(Flags::I);
-        }
-        if !saved_f {
-            self.cc.remove(Flags::F);
-        }
-        self.pc = target;
+        self.push_entire_state(mem);
+        self.finish_undoc_interrupt(mem, ctx, "XSWI2", 0xFFF4);
     }
 
     pub(crate) fn exec_xfirq(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
-        ctx.cycles = 19;
-        ctx.mnemonic = "XFIRQ".into();
-        let saved_i = self.cc.contains(Flags::I);
-        let saved_f = self.cc.contains(Flags::F);
-        let target = mem.read16(0xFFF6);
-        self.push_interrupt_frame(mem, true);
-        if !saved_i {
-            self.cc.remove(Flags::I);
-        }
-        if !saved_f {
-            self.cc.remove(Flags::F);
-        }
-        self.pc = target;
+        self.push_entire_state(mem);
+        self.finish_undoc_interrupt(mem, ctx, "XFIRQ", 0xFFF6);
+    }
+
+    /// Vector after stacking; I and F stay as they are.
+    fn finish_undoc_interrupt(
+        &mut self,
+        mem: &mut Memory,
+        ctx: &mut StepCtx,
+        name: &str,
+        vector: u16,
+    ) {
+        self.pc = mem.read16(vector);
+        ctx.cycles = 19 + u32::from(ctx.prefixed());
+        ctx.mnemonic = name.into();
     }
 
     pub(crate) fn op_xnc8(&mut self, value: u8) -> u8 {
@@ -275,65 +257,107 @@ impl Cpu {
         0
     }
 
-    pub(crate) fn op_xst8_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg8) {
-        let _operand = self.fetch_imm8(mem, ctx);
-        let value = self.get_reg8(reg);
-        self.cc.remove(Flags::V | Flags::C);
-        self.cc.set_nz8(value);
-        ctx.cycles = 2;
-        ctx.mnemonic = "XST".into();
-        ctx.operands = format!("#${_operand:02X}");
+    /// N/Z/V after a store-immediate. A prefixed one always gives N=1, Z=0, V=0.
+    /// Without a prefix the flags come from what the previous instruction left in
+    /// the ALU (hoglet67 "Undocumented 6809 Behaviours: store immediate"). Every
+    /// measured case is N/Z of one byte, some after a decrement that also sets V.
+    fn set_store_imm_flags(&mut self, prefixed: bool) {
+        let decremented = |value: u8| (value.wrapping_sub(1), value == 0x80);
+        let folded = |reg: u16| (reg >> 8) as u8 | reg as u8;
+        let [prefix, opcode] = self.prev_opcode.to_be_bytes();
+        let (left_over, overflow) = match opcode {
+            _ if prefixed => (0xFF, false),
+            0x19 | 0x40..=0x4D => decremented(self.a), // DAA, NEGA..TSTA
+            0x1D => decremented(self.b),               // SEX
+            0x30 => decremented(folded(self.x)),       // LEAX, LEAY, LEAS, LEAU
+            0x31 => decremented(folded(self.y)),
+            0x32 => decremented(folded(self.s)),
+            0x33 => decremented(folded(self.u)),
+            0x80..=0xFF if opcode & 0x0F == 0x03 => {
+                if prefix == 0 {
+                    decremented(self.a) // SUBD, ADDD
+                } else {
+                    decremented((self.compare16_result >> 8) as u8) // CMPD, CMPU, XADD
+                }
+            }
+            0x80..=0xBF => match opcode & 0x0F {
+                0x1 | 0x5 => (0x00, false), // CMPA, BITA
+                0x6 => (self.a, false),     // LDA
+                // SUBA, SBCA, ANDA, EORA, ADCA, ORA, ADDA
+                0x0 | 0x2 | 0x4 | 0x8..=0xB => (!self.a, false),
+                0xC => decremented((self.compare16_result >> 8) as u8), // CMPX, CMPY, CMPS
+                _ => (0xFF, false),
+            },
+            0xCC | 0xDC | 0xEC | 0xFC => (self.a, false), // LDD
+            _ => (0xFF, false),
+        };
+        self.cc.set_nz8(left_over);
+        self.cc.set(Flags::V, overflow);
     }
 
-    pub(crate) fn op_xst16_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
-        let hi = self.fetch_imm8(mem, ctx);
-        let lo = self.fetch_imm8(mem, ctx);
-        let value = self.get_reg16(reg);
-        mem.write8(self.pc, value as u8);
-        self.pc = self.pc.wrapping_add(1);
-        self.cc.remove(Flags::V | Flags::C);
-        self.cc.set_nz16(value);
-        ctx.cycles = 3;
+    /// STA/STB #: the operand byte is skipped and nothing is stored.
+    pub(crate) fn op_xst8_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
+        let operand = self.fetch_imm8(mem, ctx);
+        self.set_store_imm_flags(ctx.prefixed());
+        ctx.cycles = 2 + u32::from(ctx.prefixed());
         ctx.mnemonic = "XST".into();
-        ctx.operands = format!("#${hi:02X}{lo:02X}");
+        ctx.operands = format!("#${operand:02X}");
+    }
+
+    /// STX/STU/STY/STS #: the first operand byte is skipped, the second one is
+    /// overwritten with the low byte of the register.
+    pub(crate) fn op_xst16_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
+        let skipped = self.fetch_imm8(mem, ctx);
+        // Not a bus read, only for the trace and the disassembly.
+        let old = mem.peek8(self.pc);
+        ctx.bytes.push(old);
+        let stored = self.get_reg16(reg) as u8;
+        mem.write8(self.pc, stored);
+        self.pc = self.pc.wrapping_add(1);
+        self.set_store_imm_flags(ctx.prefixed());
+        self.cc.remove(Flags::V);
+        if stored != 0 {
+            self.cc.remove(Flags::Z);
+        }
+        ctx.cycles = 3 + u32::from(ctx.prefixed());
+        ctx.mnemonic = "XST".into();
+        ctx.operands = format!("#${skipped:02X}{old:02X}");
+    }
+
+    /// XADDD/XADDU: ADDD that only sets the flags. XADDU sees U with a high byte
+    /// of $FF.
+    fn xadd16(&mut self, ctx: &mut StepCtx, reg: Reg16, value: u16, mode: AddrMode, extra: u8) {
+        let current = match reg {
+            Reg16::U => self.u | 0xFF00,
+            _ => self.get_reg16(reg),
+        };
+        self.compare16_result = add16(current, value, &mut self.cc);
+        // One cycle more than ADDD for the prefix.
+        ctx.cycles = Self::add16_cycles(mode) + 1 + u32::from(extra);
+        ctx.mnemonic = "XADD".into();
     }
 
     pub(crate) fn op_xadd16_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
         let value = self.fetch_imm16(mem, ctx);
-        let current = self.get_reg16(reg);
-        add16(current, value, &mut self.cc);
-        ctx.cycles = Self::add16_cycles(AddrMode::Immediate);
-        ctx.mnemonic = "XADD".into();
+        self.xadd16(ctx, reg, value, AddrMode::Immediate, 0);
         ctx.operands = format!("#${value:04X}");
     }
 
     pub(crate) fn op_xadd16_dir(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
         let (addr, operand) = self.addr_direct(mem, ctx);
-        let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        add16(current, value, &mut self.cc);
-        ctx.cycles = Self::add16_cycles(AddrMode::Direct);
-        ctx.mnemonic = "XADD".into();
+        self.xadd16(ctx, reg, mem.read16(addr), AddrMode::Direct, 0);
         ctx.operands = operand;
     }
 
     pub(crate) fn op_xadd16_idx(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
         let (addr, extra, operand) = self.addr_indexed(mem, ctx);
-        let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        add16(current, value, &mut self.cc);
-        ctx.cycles = Self::add16_cycles(AddrMode::Indexed) + extra as u32;
-        ctx.mnemonic = "XADD".into();
+        self.xadd16(ctx, reg, mem.read16(addr), AddrMode::Indexed, extra);
         ctx.operands = operand;
     }
 
     pub(crate) fn op_xadd16_ext(&mut self, mem: &mut Memory, ctx: &mut StepCtx, reg: Reg16) {
         let (addr, operand) = self.addr_extended(mem, ctx);
-        let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        add16(current, value, &mut self.cc);
-        ctx.cycles = Self::add16_cycles(AddrMode::Extended);
-        ctx.mnemonic = "XADD".into();
+        self.xadd16(ctx, reg, mem.read16(addr), AddrMode::Extended, 0);
         ctx.operands = operand;
     }
 

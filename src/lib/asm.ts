@@ -125,7 +125,7 @@ export const INSTRUCTION_DOCS: Record<string, InstructionDoc> = {
     desc: "AND the mask into CC, stack the entire state, wait for an interrupt the new masks allow.",
     syntax: ["CWAI #$EF"],
     flags: "as masked",
-    cycles: "20 (up to the vector fetch)",
+    cycles: "20 (up to the vector fetch) | 6309 native +2",
   },
   SYNC: {
     desc: "Wait until an interrupt line is asserted. A masked interrupt resumes with the next instruction.",
@@ -174,7 +174,7 @@ export const INSTRUCTION_DOCS: Record<string, InstructionDoc> = {
   DAA: {
     desc: "Decimal adjust A after an ADD/ADC of BCD values.",
     syntax: ["DAA"],
-    flags: "N Z C (H unchanged)",
+    flags: "N Z C (H unchanged; C is never cleared; V = C xor N)",
     cycles: "2",
   },
   SEX: {

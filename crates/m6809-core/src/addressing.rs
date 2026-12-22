@@ -82,11 +82,11 @@ pub enum IndexMode {
     Const5(i8),
     /// ,R (zero offset)
     ZeroOffset,
-    /// ,R+ (auto-increment 1, direct only)
+    /// ,R+ (auto-increment 1; the indirect form is undefined)
     AutoInc1,
     /// ,R++ (auto-increment 2)
     AutoInc2,
-    /// ,-R (auto-decrement 1, direct only)
+    /// ,-R (auto-decrement 1; the indirect form is undefined)
     AutoDec1,
     /// ,--R (auto-decrement 2)
     AutoDec2,
@@ -104,8 +104,9 @@ pub enum IndexMode {
     Pcr8,
     /// n16,PCR (16-bit PCR offset, 2 extra bytes)
     Pcr16,
-    /// [address] (indirect extended, 2 extra bytes)
-    IndirectExtended,
+    /// [address] (2 extra bytes). With the indirect bit clear ($8F/$AF/$CF/$EF,
+    /// undefined on the 6809) the address itself is the operand address.
+    Extended,
     /// E,R (6309 only)
     AccE,
     /// F,R (6309 only)
@@ -120,6 +121,11 @@ pub enum IndexMode {
     WPostInc2,
     /// ,--W (6309 only)
     WPreDec2,
+    /// Undefined 6809 mode $xA: A is ANDed with the byte after the postbyte. That
+    /// byte is fetched but not consumed; EA is the end of the page PC is in then
+    UndefPcPage,
+    /// Undefined 6809 mode $xE: EA = $FFFF
+    UndefFfff,
 }
 
 /// Indexed postbytes that raise the HD6309 illegal-instruction trap:
@@ -152,6 +158,20 @@ fn decode_hd6309_w_mode(postbyte: u8) -> Option<(IndexMode, u8)> {
     }
 }
 
+/// Decode a postbyte as the given CPU does. The sub-modes $x7/$xA/$xE are the
+/// E/F/W offsets of the HD6309; the MC6809 has no such registers, and real chips
+/// do something else there (measured by hoglet67, see [`IndexMode`]).
+pub fn decode_index_mode_for(postbyte: u8, variant: CpuVariant) -> (IndexMode, bool, u8, u8) {
+    let (mode, indirect, extra_bytes, reg_bits) = decode_index_mode(postbyte);
+    let mode = match (variant, mode) {
+        (CpuVariant::Mc6809, IndexMode::AccE) => IndexMode::AccA, // same as $x6
+        (CpuVariant::Mc6809, IndexMode::AccF) => IndexMode::UndefPcPage,
+        (CpuVariant::Mc6809, IndexMode::AccW) => IndexMode::UndefFfff,
+        (_, mode) => mode,
+    };
+    (mode, indirect, extra_bytes, reg_bits)
+}
+
 /// Decode the mode from a postbyte, returning (IndexMode, is_indirect, extra_bytes, reg_bits).
 pub fn decode_index_mode(postbyte: u8) -> (IndexMode, bool, u8, u8) {
     let reg_bits = (postbyte >> 5) & 3;
@@ -181,17 +201,22 @@ pub fn decode_index_mode(postbyte: u8) -> (IndexMode, bool, u8, u8) {
         0x8c => IndexMode::Pcr8,
         0x8d => IndexMode::Pcr16,
         0x8e => IndexMode::AccW,
-        0x8f => IndexMode::IndirectExtended,
+        0x8f => IndexMode::Extended,
         _ => IndexMode::ZeroOffset,
     };
 
     let extra_bytes = match mode {
         IndexMode::Off8Signed | IndexMode::Pcr8 => 1,
-        IndexMode::Off16Signed | IndexMode::Pcr16 | IndexMode::IndirectExtended => 2,
+        IndexMode::Off16Signed | IndexMode::Pcr16 | IndexMode::Extended => 2,
         _ => 0,
     };
 
     (mode, indirect, extra_bytes, reg_bits)
+}
+
+/// EA of the undefined 6809 mode $xA. `pc` addresses the byte after the postbyte.
+fn undef_page_end(pc: u16) -> u16 {
+    pc.wrapping_add(1) | 0x00FF
 }
 
 /// Extra cycles of an indexed mode on top of the instruction's base count
@@ -214,7 +239,9 @@ pub fn index_extra_cycles(mode: IndexMode, indirect: bool) -> u8 {
         IndexMode::Off16Signed => 4,
         IndexMode::Pcr16 => 5,
         // [n16]: 5 cycles in total (2 + indirection)
-        IndexMode::IndirectExtended => 2,
+        IndexMode::Extended => 2,
+        IndexMode::UndefPcPage => 4,
+        IndexMode::UndefFfff => 5,
     };
     if indirect {
         base + 3
@@ -225,16 +252,26 @@ pub fn index_extra_cycles(mode: IndexMode, indirect: bool) -> u8 {
 
 /// Format an indexed operand for disassembly / trace output.
 /// PCR offsets are shown as raw offsets; see [`format_index_operand_at`].
-pub fn format_index_operand(postbyte: u8, extra: &[u8]) -> String {
-    format_index_operand_at(postbyte, extra, None)
+pub fn format_index_operand(postbyte: u8, extra: &[u8], variant: CpuVariant) -> String {
+    format_index_operand_at(postbyte, extra, None, variant)
 }
 
 /// Format an indexed operand. With `pc_after` (PC following the operand bytes)
 /// PC-relative modes are shown as their target address (`$1234,PCR`), which is
-/// what Motorola assemblers expect back.
-pub fn format_index_operand_at(postbyte: u8, extra: &[u8], pc_after: Option<u16>) -> String {
+/// what Motorola assemblers expect back. A leading `?` marks the two undefined
+/// 6809 modes that no assembler syntax describes.
+pub fn format_index_operand_at(
+    postbyte: u8,
+    extra: &[u8],
+    pc_after: Option<u16>,
+    variant: CpuVariant,
+) -> String {
     let indirect = is_indirect(postbyte);
-    if let Some((w_mode, _)) = decode_hd6309_w_mode(postbyte) {
+    let w_mode = match variant {
+        CpuVariant::Hd6309 => decode_hd6309_w_mode(postbyte),
+        CpuVariant::Mc6809 => None,
+    };
+    if let Some((w_mode, _)) = w_mode {
         let inner = match w_mode {
             IndexMode::WBase => ",W".to_string(),
             IndexMode::WOff16 if extra.len() >= 2 => {
@@ -252,7 +289,7 @@ pub fn format_index_operand_at(postbyte: u8, extra: &[u8], pc_after: Option<u16>
         };
     }
 
-    let (mode, _, _, reg_bits) = decode_index_mode(postbyte);
+    let (mode, _, _, reg_bits) = decode_index_mode_for(postbyte, variant);
 
     // For PCR modes, the "register" is PCR
     let reg_str: &str = match mode {
@@ -301,14 +338,19 @@ pub fn format_index_operand_at(postbyte: u8, extra: &[u8], pc_after: Option<u16>
                 None => format!("{off},PCR"),
             }
         }
-        IndexMode::IndirectExtended if extra.len() >= 2 => {
+        IndexMode::Extended if extra.len() >= 2 => {
             let addr = u16::from_be_bytes([extra[0], extra[1]]);
             format!("${addr:04X}")
         }
+        IndexMode::UndefPcPage => match pc_after {
+            Some(pc) => format!("?${:04X}", undef_page_end(pc)),
+            None => "?PC|$FF".to_string(),
+        },
+        IndexMode::UndefFfff => "?$FFFF".to_string(),
         _ => format!(",{reg_str}"),
     };
 
-    if indirect && !matches!(mode, IndexMode::AutoInc1 | IndexMode::AutoDec1) {
+    if indirect {
         format!("[{inner}]")
     } else {
         inner
@@ -333,7 +375,7 @@ pub fn indexed_addr(cpu: &mut Cpu, mem: &Memory, postbyte: u8) -> EffectiveAddre
         }
     }
 
-    let (mode, _, extra_bytes, reg_bits) = decode_index_mode(postbyte);
+    let (mode, _, extra_bytes, reg_bits) = decode_index_mode_for(postbyte, cpu.variant);
 
     // Determine base register (PCR modes compute from PC)
     let (base, index_reg) = match mode {
@@ -404,29 +446,19 @@ fn compute_indexed_addr(
             let off = fetch_operand16(cpu, mem, bytes);
             base.wrapping_add(off)
         }
-        IndexMode::IndirectExtended => {
-            let ptr_addr = fetch_operand16(cpu, mem, bytes);
-            mem.read16(ptr_addr)
+        IndexMode::Extended => fetch_operand16(cpu, mem, bytes),
+        IndexMode::UndefPcPage => {
+            cpu.a &= mem.read8(cpu.pc);
+            undef_page_end(cpu.pc)
         }
+        IndexMode::UndefFfff => 0xFFFF,
         _ => base,
     };
 
+    // Every mode with the indirect bit really is indirect, `[,R+]` and `[,-R]`
+    // (undefined on the 6809) included.
     if indirect {
-        // For indirect modes, read the effective address from memory
-        match mode {
-            IndexMode::AutoInc1 | IndexMode::AutoDec1 => {
-                // Illegal indirect - return direct address as fallback
-                (direct_addr, extra_cycles)
-            }
-            IndexMode::IndirectExtended => {
-                // Already indirect: the address read IS the EA
-                (direct_addr, extra_cycles)
-            }
-            _ => {
-                let ea = mem.read16(direct_addr);
-                (ea, extra_cycles)
-            }
-        }
+        (mem.read16(direct_addr), extra_cycles)
     } else {
         (direct_addr, extra_cycles)
     }
@@ -620,53 +652,53 @@ mod tests {
 
     #[test]
     fn decode_indirect_extended() {
-        // [address] = 0x9F (bit7=1, bit4=1=indirect, reg=11, mode=1111=IndirectExtended)
+        // [address] = 0x9F (bit7=1, bit4=1=indirect, reg=11, mode=1111=Extended)
         let (mode, indirect, extra, _) = decode_index_mode(0x9F);
-        assert_eq!(mode, IndexMode::IndirectExtended);
+        assert_eq!(mode, IndexMode::Extended);
         assert!(indirect);
         assert_eq!(extra, 2);
     }
 
     #[test]
     fn format_zero_offset() {
-        assert_eq!(format_index_operand(0x84, &[]), ",X");
-        assert_eq!(format_index_operand(0xA4, &[]), ",Y");
-        assert_eq!(format_index_operand(0xC4, &[]), ",U");
-        assert_eq!(format_index_operand(0xE4, &[]), ",S");
+        assert_eq!(format_index_operand(0x84, &[], CpuVariant::Mc6809), ",X");
+        assert_eq!(format_index_operand(0xA4, &[], CpuVariant::Mc6809), ",Y");
+        assert_eq!(format_index_operand(0xC4, &[], CpuVariant::Mc6809), ",U");
+        assert_eq!(format_index_operand(0xE4, &[], CpuVariant::Mc6809), ",S");
     }
 
     #[test]
     fn format_const5() {
-        assert_eq!(format_index_operand(0x05, &[]), "5,X");
-        assert_eq!(format_index_operand(0x1E, &[]), "-2,X");
-        assert_eq!(format_index_operand(0x25, &[]), "5,Y");
+        assert_eq!(format_index_operand(0x05, &[], CpuVariant::Mc6809), "5,X");
+        assert_eq!(format_index_operand(0x1E, &[], CpuVariant::Mc6809), "-2,X");
+        assert_eq!(format_index_operand(0x25, &[], CpuVariant::Mc6809), "5,Y");
     }
 
     #[test]
     fn format_auto_inc_dec() {
-        assert_eq!(format_index_operand(0x80, &[]), ",X+");
-        assert_eq!(format_index_operand(0x81, &[]), ",X++");
-        assert_eq!(format_index_operand(0x82, &[]), ",-X");
-        assert_eq!(format_index_operand(0x83, &[]), ",--X");
+        assert_eq!(format_index_operand(0x80, &[], CpuVariant::Mc6809), ",X+");
+        assert_eq!(format_index_operand(0x81, &[], CpuVariant::Mc6809), ",X++");
+        assert_eq!(format_index_operand(0x82, &[], CpuVariant::Mc6809), ",-X");
+        assert_eq!(format_index_operand(0x83, &[], CpuVariant::Mc6809), ",--X");
     }
 
     #[test]
     fn format_acc_offsets() {
-        assert_eq!(format_index_operand(0x86, &[]), "A,X");
-        assert_eq!(format_index_operand(0x85, &[]), "B,X");
-        assert_eq!(format_index_operand(0x8B, &[]), "D,X");
+        assert_eq!(format_index_operand(0x86, &[], CpuVariant::Mc6809), "A,X");
+        assert_eq!(format_index_operand(0x85, &[], CpuVariant::Mc6809), "B,X");
+        assert_eq!(format_index_operand(0x8B, &[], CpuVariant::Mc6809), "D,X");
     }
 
     #[test]
     fn format_pcr() {
-        assert_eq!(format_index_operand(0x8C, &[0x05]), "5,PCR");
-        assert_eq!(format_index_operand(0x8D, &[0x00, 0x10]), "16,PCR");
+        assert_eq!(format_index_operand(0x8C, &[0x05], CpuVariant::Mc6809), "5,PCR");
+        assert_eq!(format_index_operand(0x8D, &[0x00, 0x10], CpuVariant::Mc6809), "16,PCR");
     }
 
     #[test]
     fn format_indirect() {
-        assert_eq!(format_index_operand(0x94, &[]), "[,X]");
-        assert_eq!(format_index_operand(0x98, &[0x10]), "[16,X]");
+        assert_eq!(format_index_operand(0x94, &[], CpuVariant::Mc6809), "[,X]");
+        assert_eq!(format_index_operand(0x98, &[0x10], CpuVariant::Mc6809), "[16,X]");
     }
 
     #[test]
@@ -687,13 +719,84 @@ mod tests {
 
     #[test]
     fn format_hd6309_w_modes() {
-        assert_eq!(format_index_operand(0x8f, &[]), ",W");
-        assert_eq!(format_index_operand(0xaf, &[0x00, 0x10]), "16,W");
-        assert_eq!(format_index_operand(0xcf, &[]), ",W++");
-        assert_eq!(format_index_operand(0xef, &[]), ",--W");
-        assert_eq!(format_index_operand(0x90, &[]), "[,W]");
-        assert_eq!(format_index_operand(0xaf, &[0xff, 0xfe]), "-2,W");
-        assert_eq!(format_index_operand(0xb0, &[0xff, 0xfe]), "[-2,W]");
+        assert_eq!(format_index_operand(0x8f, &[], CpuVariant::Hd6309), ",W");
+        assert_eq!(format_index_operand(0xaf, &[0x00, 0x10], CpuVariant::Hd6309), "16,W");
+        assert_eq!(format_index_operand(0xcf, &[], CpuVariant::Hd6309), ",W++");
+        assert_eq!(format_index_operand(0xef, &[], CpuVariant::Hd6309), ",--W");
+        assert_eq!(format_index_operand(0x90, &[], CpuVariant::Hd6309), "[,W]");
+        assert_eq!(format_index_operand(0xaf, &[0xff, 0xfe], CpuVariant::Hd6309), "-2,W");
+        assert_eq!(format_index_operand(0xb0, &[0xff, 0xfe], CpuVariant::Hd6309), "[-2,W]");
+    }
+
+    #[test]
+    fn format_mc6809_undefined_modes() {
+        let text = |pb: u8, extra: &[u8]| {
+            format_index_operand_at(pb, extra, Some(0x1234), CpuVariant::Mc6809)
+        };
+        // No W register: $8F/$AF/... are a plain address, $90/$F0 are [,R+].
+        assert_eq!(text(0x8F, &[0x20, 0x00]), "$2000");
+        assert_eq!(text(0xEF, &[0x20, 0x00]), "$2000");
+        assert_eq!(text(0xDF, &[0x20, 0x00]), "[$2000]");
+        assert_eq!(text(0x90, &[]), "[,X+]");
+        assert_eq!(text(0xF2, &[]), "[,-S]");
+        assert_eq!(text(0xA7, &[]), "A,Y");
+        assert_eq!(text(0x8A, &[]), "?$12FF");
+        assert_eq!(text(0x9E, &[]), "[?$FFFF]");
+        // The byte after the postbyte counts: at a page end it is the next page.
+        assert_eq!(undef_page_end(0x12FE), 0x12FF);
+        assert_eq!(undef_page_end(0x12FF), 0x13FF);
+        assert_eq!(undef_page_end(0xFFFF), 0x00FF);
+    }
+
+    #[test]
+    fn mc6809_undefined_postbytes_resolve_like_real_chips() {
+        // (postbyte, expected EA, extra cycles, A afterwards, bytes consumed)
+        let cases: [(u8, u16, u8, u8, u16); 14] = [
+            (0x87, 0x1FF0, 1, 0xF0, 0), // same as A,X
+            (0x97, 0xBEEF, 4, 0xF0, 0),
+            (0xAA, 0x01FF, 4, 0x20, 0), // end of the page; A &= next byte
+            (0xBA, 0xCAFE, 7, 0x20, 0),
+            (0xCE, 0xFFFF, 5, 0xF0, 0),
+            (0x8F, 0x2468, 2, 0xF0, 2), // address without indirection
+            (0xEF, 0x2468, 2, 0xF0, 2),
+            (0x9F, 0x9876, 5, 0xF0, 2),
+            (0xBF, 0x9876, 5, 0xF0, 2),
+            (0xFF, 0x9876, 5, 0xF0, 2),
+            (0x90, 0x1111, 5, 0xF0, 0), // [,X+]
+            (0x92, 0x2222, 5, 0xF0, 0), // [,-X]
+            (0xB0, 0x1111, 5, 0xF0, 0), // [,Y+]
+            (0xB2, 0x2222, 5, 0xF0, 0), // [,-Y]
+        ];
+        for (postbyte, ea, extra, a, used) in cases {
+            let mut cpu = Cpu::new();
+            cpu.pc = 0x0101;
+            cpu.a = 0xF0; // -16
+            cpu.x = 0x2000;
+            cpu.y = 0x2000;
+            let mut mem = Memory::new();
+            mem.write16(0x0101, 0x2468);
+            mem.write16(0x01FF, 0xCAFE);
+            mem.write16(0x1FF0, 0xBEEF);
+            mem.write16(0x2468, 0x9876);
+            mem.write16(0x2000, 0x1111);
+            mem.write16(0x1FFF, 0x2222);
+            // $1FFF/$2000 overlap: keep the word the case under test reads.
+            if postbyte & 0x0F == 0 {
+                mem.write16(0x2000, 0x1111);
+            }
+            let got = indexed_addr(&mut cpu, &mem, postbyte);
+            assert_eq!(got.addr, ea, "EA of {postbyte:02X}");
+            assert_eq!(got.extra_cycles, extra, "cycles of {postbyte:02X}");
+            assert_eq!(cpu.a, a, "A after {postbyte:02X}");
+            assert_eq!(cpu.pc, 0x0101 + used, "PC after {postbyte:02X}");
+            let step = match postbyte {
+                0x90 | 0xB0 => 1,
+                0x92 | 0xB2 => 0xFFFF,
+                _ => 0,
+            };
+            let reg = if postbyte & 0x20 != 0 { cpu.y } else { cpu.x };
+            assert_eq!(reg, 0x2000u16.wrapping_add(step), "R after {postbyte:02X}");
+        }
     }
 
     #[test]

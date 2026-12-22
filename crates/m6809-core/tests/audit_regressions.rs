@@ -522,3 +522,147 @@ fn a_long_halt_leaves_the_host_in_control() {
     emu.reset();
     assert!(!emu.cpu.halt_waiting);
 }
+
+fn hd6309_at(prog: &[u8], native: bool) -> Emulator {
+    let mut emu = emu_at(prog);
+    emu.cpu.variant = CpuVariant::Hd6309;
+    emu.cpu.mode_reg = u8::from(native);
+    emu
+}
+
+/// DAA as measured on both chips: (A, carry, half carry) -> (A, C).
+fn daa(variant: CpuVariant, a: u8, carry: bool, half: bool) -> (u8, Flags) {
+    let mut emu = emu_at(&[0x19]);
+    emu.cpu.variant = variant;
+    emu.cpu.a = a;
+    emu.cpu.cc = Flags::empty();
+    emu.cpu.cc.set(Flags::C, carry);
+    emu.cpu.cc.set(Flags::H, half);
+    emu.step();
+    (emu.cpu.a, emu.cpu.cc)
+}
+
+#[test]
+fn daa_sets_v_to_c_xor_n() {
+    for variant in [CpuVariant::Mc6809, CpuVariant::Hd6309] {
+        for a in 0..=0xFFu8 {
+            for (carry, half) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (result, cc) = daa(variant, a, carry, half);
+                let n = result & 0x80 != 0;
+                assert_eq!(cc.contains(Flags::N), n);
+                assert_eq!(cc.contains(Flags::Z), result == 0);
+                assert_eq!(cc.contains(Flags::V), cc.contains(Flags::C) != n, "A={a:02X}");
+                assert_eq!(cc.contains(Flags::H), half);
+                assert!(cc.contains(Flags::C) || !carry, "C is never cleared");
+            }
+        }
+    }
+}
+
+#[test]
+fn daa_of_the_6309_differs_for_80_to_99_with_carry() {
+    // (A, H, 6809 result, 6309 result), all with C set
+    for (a, half, mc6809, hd6309) in [
+        (0x7F, false, 0xE5, 0xE5),
+        (0x80, false, 0xE0, 0x00),
+        (0x8A, false, 0xF0, 0x10),
+        (0x8F, true, 0xF5, 0x15),
+        (0x90, false, 0xF0, 0x00),
+        (0x97, true, 0xFD, 0x0D),
+        (0x98, false, 0xF8, 0x00),
+        (0x98, true, 0xFE, 0x00),
+        (0x99, false, 0xF9, 0x01),
+        (0x99, true, 0xFF, 0x00),
+        (0x9A, false, 0x00, 0x00),
+    ] {
+        assert_eq!(daa(CpuVariant::Mc6809, a, true, half).0, mc6809, "6809 {a:02X}");
+        assert_eq!(daa(CpuVariant::Hd6309, a, true, half).0, hd6309, "6309 {a:02X}");
+    }
+    // Without carry, and for every sum of two BCD bytes, both chips agree.
+    for x in 0..100u8 {
+        for y in 0..100u8 {
+            let bcd = |n: u8| (n / 10) << 4 | (n % 10);
+            let (p, q) = (bcd(x), bcd(y));
+            let (sum, carry) = p.overflowing_add(q);
+            let half = (p & 0x0F) + (q & 0x0F) > 0x0F;
+            for variant in [CpuVariant::Mc6809, CpuVariant::Hd6309] {
+                let (result, cc) = daa(variant, sum, carry, half);
+                assert_eq!(result, bcd((x + y) % 100), "{x} + {y}");
+                assert_eq!(cc.contains(Flags::C), x + y > 99, "{x} + {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn native_cwai_stacks_w_in_22_cycles() {
+    for (native, cycles, frame) in [(false, 20, 12), (true, 22, 14)] {
+        // Interrupt already there, and one that arrives while waiting
+        for early in [true, false] {
+            let mut emu = hd6309_at(&[0x3C, 0xEF], native);
+            emu.memory.write16(0xFFF8, 0x0300);
+            emu.cpu.cc.insert(Flags::I);
+            emu.cpu.irq_pending = early;
+            let mut total = emu.step().cycles;
+            if !early {
+                emu.cpu.irq_pending = true;
+                total += emu.step().cycles;
+            }
+            assert_eq!(emu.cpu.pc, 0x0300);
+            assert_eq!((total, 0x1000 - emu.cpu.s), (cycles, frame), "native {native}");
+        }
+    }
+}
+
+#[test]
+fn stw_writes_the_updated_w() {
+    // (postbyte, address, W afterwards = value stored)
+    for (postbyte, addr, w) in [
+        (0x8F, 0x2000, 0x2000), // STW ,W
+        (0xCF, 0x2000, 0x2002), // STW ,W++
+        (0xEF, 0x1FFE, 0x1FFE), // STW ,--W
+        (0xD0, 0x3000, 0x2002), // STW [,W++]
+        (0xF0, 0x3100, 0x1FFE), // STW [,--W]
+    ] {
+        let mut emu = hd6309_at(&[0x10, 0xA7, postbyte], false);
+        emu.cpu.w = 0x2000;
+        emu.memory.write16(0x2000, 0x3000);
+        emu.memory.write16(0x1FFE, 0x3100);
+        emu.step();
+        assert_eq!(emu.cpu.w, w, "{postbyte:02X}");
+        assert_eq!(emu.memory.read16(addr), w, "{postbyte:02X}");
+    }
+}
+
+#[test]
+fn vectors_are_fetched_after_stacking() {
+    // S sits right above the vector, so the stacked PC replaces it.
+    let stacked_over = |emu: &mut Emulator, vector: u16| {
+        emu.memory.write16(vector, 0x0300);
+        emu.cpu.s = vector.wrapping_add(2);
+        emu.step();
+        emu.cpu.pc
+    };
+    assert_eq!(stacked_over(&mut emu_at(&[0x3F]), 0xFFFA), 0x0101, "SWI");
+    assert_eq!(stacked_over(&mut emu_at(&[0x10, 0x3F]), 0xFFF4), 0x0102, "SWI2");
+    assert_eq!(stacked_over(&mut emu_at(&[0x11, 0x3F]), 0xFFF2), 0x0102, "SWI3");
+    let mut emu = emu_at(&[0x12]);
+    emu.cpu.cc.remove(Flags::I | Flags::F);
+    emu.cpu.irq_pending = true;
+    assert_eq!(stacked_over(&mut emu, 0xFFF8), 0x0100, "IRQ");
+    let mut emu = emu_at(&[0x12]);
+    emu.cpu.cc.remove(Flags::I | Flags::F);
+    emu.cpu.firq_pending = true;
+    assert_eq!(stacked_over(&mut emu, 0xFFF6), 0x0100, "FIRQ");
+    let mut emu = hd6309_at(&[0x87], false);
+    assert_eq!(stacked_over(&mut emu, 0xFFF0), 0x0101, "6309 illegal opcode");
+}
+
+#[test]
+fn swi_without_a_handler_stops_even_if_s_was_never_set() {
+    let mut emu = Emulator::new();
+    emu.load_and_reset(0x0100, &[0x3F], 0x0100).unwrap();
+    // S = $FFFF after reset: the pushes overwrite the empty SWI vector.
+    (emu.cpu.y, emu.cpu.u) = (0x1234, 0x5678);
+    assert_eq!(emu.step().trap, Some(Trap::Swi));
+}

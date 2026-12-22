@@ -1023,6 +1023,7 @@ mod tests {
 
         let source = r#"
         ORG $0100
+        LDS  #$0400
         ANDCC #$EF
         LDA  #$95
         STA  $FFA1
@@ -1046,7 +1047,7 @@ no_rx   RTI
         emu.cpu.pc = 0x0100;
         emu.cpu.halted = false;
 
-        for _ in 0..6 {
+        for _ in 0..7 {
             emu.step();
         }
         acia_send_input(&emu, "E");

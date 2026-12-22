@@ -4,8 +4,9 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
 
 ## Features
 
-- Full MC6809 instruction set incl. the undocumented opcodes, datasheet cycle
-  counts (indexed-mode extras, 3-cycle short branches, 10-cycle fast FIRQ …)
+- Full MC6809 instruction set incl. the undocumented opcodes and index
+  postbytes as measured on real chips, datasheet cycle counts (indexed-mode
+  extras, 3-cycle short branches, 10-cycle fast FIRQ …)
 - Level-sensitive `/IRQ` and `/FIRQ` lines, edge-triggered NMI (armed by the
   first write to S), SYNC/CWAI waits during which emulated time keeps running
 - HD6309 extensions: W/V/MD registers, native mode with its own timing,

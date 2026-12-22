@@ -79,6 +79,13 @@ pub struct Cpu {
     /// Stopped by the /HALT line in an earlier step.
     #[serde(default)]
     pub halt_waiting: bool,
+    /// MC6809: the previous instruction as prefix (high byte, 0 without) and
+    /// opcode. N/Z/V after an unprefixed store-immediate depend on it.
+    #[serde(default)]
+    pub prev_opcode: u16,
+    /// MC6809: result of the last 16-bit compare (or `XADD`), used the same way.
+    #[serde(default)]
+    pub compare16_result: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,6 +132,19 @@ impl StepCtx {
             illegal_postbyte_pc: None,
         }
     }
+
+    /// Whether the instruction started with a $10/$11 prefix.
+    pub(crate) fn prefixed(&self) -> bool {
+        matches!(self.bytes.first(), Some(0x10 | 0x11))
+    }
+
+    /// Prefix (high byte, 0 without) and opcode of the executed instruction.
+    fn prefix_and_opcode(&self) -> u16 {
+        let is_prefix = |byte: &&u8| matches!(**byte, 0x10 | 0x11);
+        let opcode = self.bytes.iter().find(|b| !is_prefix(b)).copied().unwrap_or(0);
+        let prefix = if self.prefixed() { self.bytes[0] } else { 0 };
+        u16::from_be_bytes([prefix, opcode])
+    }
 }
 
 /// Register file saved before an HD6309 instruction, restored if an illegal
@@ -147,7 +167,8 @@ struct RegisterSnapshot {
 
 /// E-clock cycles that elapse per `step()` while SYNC/CWAI waits for an interrupt.
 pub const WAIT_QUANTUM_CYCLES: u32 = 4;
-/// CWAI: opcode, mask, dummy cycle and the 12-byte stack push (MAME m6809.ops).
+/// CWAI: opcode, mask, dummy cycle and the 12-byte stack push (MAME m6809.ops);
+/// HD6309 native mode stacks W as well (+2).
 const CWAI_STACK_CYCLES: u32 = 16;
 /// CWAI: vector fetch once an unmasked interrupt arrives (16 + 4 = 20, datasheet).
 const CWAI_VECTOR_CYCLES: u32 = 4;
@@ -182,6 +203,8 @@ impl Cpu {
             lds_encountered: false,
             tfm_pending: None,
             halt_waiting: false,
+            prev_opcode: 0,
+            compare16_result: 0,
         }
     }
 
@@ -211,6 +234,8 @@ impl Cpu {
         self.lds_encountered = false;
         self.tfm_pending = None;
         self.halt_waiting = false;
+        self.prev_opcode = 0;
+        self.compare16_result = 0;
     }
 
     fn nmi_is_serviceable(&self) -> bool {
@@ -576,6 +601,9 @@ impl Cpu {
         if self.is_native_6309() {
             self.hd6309_native_cycles(&mut ctx);
         }
+        if self.is_mc6809() {
+            self.prev_opcode = ctx.prefix_and_opcode();
+        }
 
         self.total_cycles += ctx.cycles as u64;
 
@@ -664,6 +692,11 @@ impl Cpu {
     /// Leaves the I/F masks alone.
     pub(crate) fn push_entire_state(&mut self, mem: &mut Memory) {
         self.cc.insert(Flags::E);
+        self.push_all_registers(mem);
+    }
+
+    /// The register pushes of `push_entire_state`, with CC as it is.
+    pub(crate) fn push_all_registers(&mut self, mem: &mut Memory) {
         self.push16(mem, self.pc);
         self.push16(mem, self.u);
         self.push16(mem, self.y);
@@ -685,16 +718,6 @@ impl Cpu {
         self.push8(mem, self.cc.bits());
     }
 
-    /// Stack a frame and mask both I and F (NMI-style entry, HD6309 traps).
-    pub(crate) fn push_interrupt_frame(&mut self, mem: &mut Memory, save_all: bool) {
-        if save_all {
-            self.push_entire_state(mem);
-        } else {
-            self.push_fast_state(mem);
-        }
-        self.cc.insert(Flags::I | Flags::F);
-    }
-
     fn service_interrupts(&mut self, mem: &mut Memory) -> Option<StepResult> {
         let vector = self.serviceable_interrupt_vector()?;
         self.clear_pending_for_vector(vector);
@@ -712,10 +735,8 @@ impl Cpu {
     /// time is accounted for by the caller's `ctx.cycles`.
     pub(crate) fn enter_hw_trap(&mut self, mem: &mut Memory, error_bit: u8) {
         self.mode_reg |= error_bit;
-        // Read the vector first: a low S could overwrite it while stacking.
-        let target = mem.read16(0xFFF0);
         self.push_entire_state(mem);
-        self.pc = target;
+        self.pc = mem.read16(0xFFF0);
     }
 
     fn enter_interrupt(
@@ -726,8 +747,6 @@ impl Cpu {
         name: &str,
     ) -> StepResult {
         let pc_before = self.pc;
-        // Read vector before pushing — a low S can overwrite vector addresses during push.
-        let target = mem.read16(vector);
         // Datasheet: IRQ/NMI (entire state) 19 cycles, fast FIRQ 10 cycles;
         // HD6309 native mode stacks W as well (+2).
         let cycles = if save_all {
@@ -742,7 +761,9 @@ impl Cpu {
             10
         };
         self.cc.insert(Self::entry_mask(vector));
-        self.pc = target;
+        // Like the chip, fetch the vector after stacking: a stack that reaches
+        // the vectors in RAM changes them first.
+        self.pc = mem.read16(vector);
         self.total_cycles += cycles as u64;
         StepResult {
             cycles,
@@ -785,11 +806,14 @@ impl Cpu {
     ) {
         ctx.cycles = cycles;
         ctx.mnemonic = name.into();
-        let target = mem.read16(vector);
+        let unset = |target: u16| target == 0x0000 || target == 0xFFFF;
+        // Looked at before stacking: with S still at its reset value the pushes
+        // overwrite the vectors, and the program shall stop here all the same.
+        let was_unset = unset(mem.peek16(vector));
         self.push_entire_state(mem);
         self.cc.insert(masks);
-        self.pc = target;
-        if target == 0x0000 || target == 0xFFFF {
+        self.pc = mem.read16(vector);
+        if was_unset || unset(self.pc) {
             ctx.trap = Some(Trap::Swi);
         }
     }
@@ -835,6 +859,9 @@ impl Cpu {
     fn exec_cwai(&mut self, mem: &mut Memory, ctx: &mut StepCtx) {
         let mask = self.fetch_imm8(mem, ctx);
         ctx.cycles = CWAI_STACK_CYCLES;
+        if self.is_native_6309() {
+            ctx.cycles += 2;
+        }
         ctx.mnemonic = "CWAI".into();
         ctx.operands = format!("#${mask:02X}");
         self.cc = Flags::from_bits_retain(self.cc.bits() & mask);
@@ -865,28 +892,39 @@ impl Cpu {
         self.cc = Flags::from_bits_retain(self.cc.bits() & val);
     }
 
+    /// DAA. The datasheet leaves V undefined; on real chips it is C XOR N after
+    /// the correction. The HD6309 corrects $80-$99 differently when C is set,
+    /// which no BCD addition produces (both measured exhaustively by hoglet67).
     fn exec_daa(&mut self, ctx: &mut StepCtx) {
         ctx.cycles = 2;
         ctx.mnemonic = "DAA".into();
+        let half_carry = self.cc.contains(Flags::H);
+        let carry = self.cc.contains(Flags::C);
         let msn = self.a & 0xF0;
         let lsn = self.a & 0x0F;
-        let mut cf: u16 = 0;
-        if lsn > 0x09 || self.cc.contains(Flags::H) {
-            cf |= 0x06;
+        let mut correction: u16 = 0;
+        if lsn > 0x09 || half_carry {
+            correction |= 0x06;
         }
-        if msn > 0x80 && lsn > 0x09 {
-            cf |= 0x60;
+        if msn > 0x90 || (msn > 0x80 && lsn > 0x09) || carry {
+            correction |= 0x60;
         }
-        if msn > 0x90 || self.cc.contains(Flags::C) {
-            cf |= 0x60;
+        if self.is_hd6309() && carry {
+            correction = match self.a {
+                0x80..=0x8F => correction + 0x20,
+                0x90..=0x97 => correction + 0x10,
+                0x98 => 0x68,
+                0x99 => 0x68 - u16::from(half_carry),
+                _ => correction,
+            };
         }
-        let t = self.a as u16 + cf;
-        self.cc.remove(Flags::V);
-        if t & 0x0100 != 0 {
-            self.cc.insert(Flags::C);
-        }
-        self.a = t as u8;
+        let sum = u16::from(self.a) + correction;
+        // C is only ever set, never cleared.
+        let carry = carry || sum > 0xFF;
+        self.a = sum as u8;
+        self.cc.set(Flags::C, carry);
         self.cc.set_nz8(self.a);
+        self.cc.set(Flags::V, carry != (self.a & 0x80 != 0));
     }
 
     fn exec_abx(&mut self, ctx: &mut StepCtx) {
@@ -946,7 +984,7 @@ impl Cpu {
         ctx.index_postbyte = Some(postbyte);
         let ea = indexed_addr(self, mem, postbyte);
         ctx.bytes.extend_from_slice(&ea.bytes);
-        let op = format_index_operand_at(postbyte, &ea.bytes, Some(self.pc));
+        let op = format_index_operand_at(postbyte, &ea.bytes, Some(self.pc), self.variant);
         (ea.addr, ea.extra_cycles, op)
     }
 
@@ -1339,10 +1377,8 @@ impl Cpu {
             0x3E if self.is_mc6809() => self.exec_xswi2(mem, ctx),
             0x3F => self.exec_swi(mem, ctx, 0xFFF4, "SWI2", Flags::empty(), 20),
 
-            0x8D => self.op_branch16(mem, ctx, false), // LBSR
-
             0x83 => self.op_cmp16_imm(mem, ctx, "CMPD", Reg16::D),
-            0x87 if self.is_mc6809() => self.op_xst8_imm(mem, ctx, Reg8::A),
+            0x87 if self.is_mc6809() => self.op_xst8_imm(mem, ctx),
             0x8C => self.op_cmp16_imm(mem, ctx, "CMPY", Reg16::Y),
             0x8E => self.op_ld16_imm(mem, ctx, "LDY", Reg16::Y),
             0x8F if self.is_mc6809() => self.op_xst16_imm(mem, ctx, Reg16::Y),
@@ -1359,7 +1395,7 @@ impl Cpu {
             0xBE => self.op_ld16_ext(mem, ctx, "LDY", Reg16::Y),
             0xBF => self.op_st16_ext(mem, ctx, "STY", Reg16::Y),
             0xC3 if self.is_mc6809() => self.op_xadd16_imm(mem, ctx, Reg16::D),
-            0xC7 if self.is_mc6809() => self.op_xst8_imm(mem, ctx, Reg8::B),
+            0xC7 if self.is_mc6809() => self.op_xst8_imm(mem, ctx),
             0xCE => self.op_ld16_imm(mem, ctx, "LDS", Reg16::S),
             0xCF if self.is_mc6809() => self.op_xst16_imm(mem, ctx, Reg16::S),
             0xD3 if self.is_mc6809() => self.op_xadd16_dir(mem, ctx, Reg16::D),
@@ -1377,7 +1413,8 @@ impl Cpu {
                     self.op_illegal_page(mem, ctx, opcode, 2);
                 } else {
                     // MC6809: an undefined page-2 opcode executes as the page-1
-                    // opcode; the prefix fetch costs one extra cycle.
+                    // opcode ($108D is a BSR with a short offset, not LBSR);
+                    // the prefix fetch costs one extra cycle.
                     self.exec_page1(opcode, mem, ctx);
                     ctx.cycles += 1;
                 }
@@ -1399,11 +1436,11 @@ impl Cpu {
             0x3F => self.exec_swi(mem, ctx, 0xFFF2, "SWI3", Flags::empty(), 20),
 
             0x83 => self.op_cmp16_imm(mem, ctx, "CMPU", Reg16::U),
-            0x87 if self.is_mc6809() => self.op_xst8_imm(mem, ctx, Reg8::A),
+            0x87 if self.is_mc6809() => self.op_xst8_imm(mem, ctx),
             0x8C => self.op_cmp16_imm(mem, ctx, "CMPS", Reg16::S),
             0x8F if self.is_mc6809() => self.op_xst16_imm(mem, ctx, Reg16::X),
             0xC3 if self.is_mc6809() => self.op_xadd16_imm(mem, ctx, Reg16::U),
-            0xC7 if self.is_mc6809() => self.op_xst8_imm(mem, ctx, Reg8::B),
+            0xC7 if self.is_mc6809() => self.op_xst8_imm(mem, ctx),
             0xCF if self.is_mc6809() => self.op_xst16_imm(mem, ctx, Reg16::U),
             0xD3 if self.is_mc6809() => self.op_xadd16_dir(mem, ctx, Reg16::U),
             0xE3 if self.is_mc6809() => self.op_xadd16_idx(mem, ctx, Reg16::U),
@@ -1902,10 +1939,15 @@ impl Cpu {
         ctx.operands = operand;
     }
 
-    fn op_cmp16_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg16) {
-        let value = self.fetch_imm16(mem, ctx);
+    fn compare16(&mut self, reg: Reg16, value: u16) {
         let current = self.get_reg16(reg);
         cmp16(current, value, &mut self.cc);
+        self.compare16_result = current.wrapping_sub(value);
+    }
+
+    fn op_cmp16_imm(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg16) {
+        let value = self.fetch_imm16(mem, ctx);
+        self.compare16(reg, value);
         ctx.cycles = Self::cmp16_cycles(AddrMode::Immediate, reg);
         ctx.mnemonic = name.into();
         ctx.operands = format!("#${value:04X}");
@@ -1914,8 +1956,7 @@ impl Cpu {
     fn op_cmp16_dir(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg16) {
         let (addr, operand) = self.addr_direct(mem, ctx);
         let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        cmp16(current, value, &mut self.cc);
+        self.compare16(reg, value);
         ctx.cycles = Self::cmp16_cycles(AddrMode::Direct, reg);
         ctx.mnemonic = name.into();
         ctx.operands = operand;
@@ -1924,8 +1965,7 @@ impl Cpu {
     fn op_cmp16_idx(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg16) {
         let (addr, extra, operand) = self.addr_indexed(mem, ctx);
         let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        cmp16(current, value, &mut self.cc);
+        self.compare16(reg, value);
         ctx.cycles = Self::cmp16_cycles(AddrMode::Indexed, reg) + extra as u32;
         ctx.mnemonic = name.into();
         ctx.operands = operand;
@@ -1934,8 +1974,7 @@ impl Cpu {
     fn op_cmp16_ext(&mut self, mem: &mut Memory, ctx: &mut StepCtx, name: &str, reg: Reg16) {
         let (addr, operand) = self.addr_extended(mem, ctx);
         let value = mem.read16(addr);
-        let current = self.get_reg16(reg);
-        cmp16(current, value, &mut self.cc);
+        self.compare16(reg, value);
         ctx.cycles = Self::cmp16_cycles(AddrMode::Extended, reg);
         ctx.mnemonic = name.into();
         ctx.operands = operand;

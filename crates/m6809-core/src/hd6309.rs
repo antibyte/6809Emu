@@ -368,7 +368,7 @@ impl Cpu {
         }
 
         match opcode {
-            // $1020 (LBRA) and $108D (LBSR) only work on the 6809.
+            // $1020 (LBRA) and $108D (BSR) only work on the 6809.
             0x20 | 0x8D => self.hd6309_illegal(mem, ctx),
             0x30..=0x37 => self.op_inter_reg(mem, ctx, opcode),
             0x38 => self.op_push_w(mem, ctx, true),
@@ -438,8 +438,7 @@ impl Cpu {
                     c.cc.set_nz16(v);
                 }),
                 0x7 if Mode::of(opcode) != Mode::Imm => {
-                    let w = self.w;
-                    self.op_store_word(mem, ctx, opcode, "STW", LDW_CYCLES, w);
+                    self.op_stw(mem, ctx, opcode);
                 }
                 0x8 => self.op_word(mem, ctx, opcode, "EORD", ALU16_CYCLES, |c, v| {
                     let d = eor16(c.get_reg16(Reg16::D), v, &mut c.cc);
@@ -975,22 +974,16 @@ impl Cpu {
         ctx.operands = text;
     }
 
-    fn op_store_word(
-        &mut self,
-        mem: &mut Memory,
-        ctx: &mut StepCtx,
-        opcode: u8,
-        name: &str,
-        cycles: [u32; 4],
-        value: u16,
-    ) {
+    /// STW stores W *after* the addressing: `STW ,W++` and `STW ,--W` write the
+    /// updated value (hoglet67, MAME).
+    fn op_stw(&mut self, mem: &mut Memory, ctx: &mut StepCtx, opcode: u8) {
         let mode = Mode::of(opcode);
         let (addr, extra, text) = self.ea(mem, ctx, mode);
-        mem.write16(addr, value);
+        mem.write16(addr, self.w);
         self.cc.remove(Flags::V);
-        self.cc.set_nz16(value);
-        ctx.cycles = cycles[mode as usize] + extra;
-        ctx.mnemonic = name.into();
+        self.cc.set_nz16(self.w);
+        ctx.cycles = LDW_CYCLES[mode as usize] + extra;
+        ctx.mnemonic = "STW".into();
         ctx.operands = text;
     }
 
@@ -1524,7 +1517,7 @@ mod tests {
 
     #[test]
     fn opcodes_missing_on_the_6309_trap() {
-        // $1020 (LBRA), $108D (LBSR), $103E ("MULD inherent" / XSWI2)
+        // $1020 (LBRA), $108D (BSR), $103E ("MULD inherent" / XSWI2)
         for bytes in [[0x10u8, 0x20, 0x00, 0x10], [0x10, 0x8D, 0x00, 0x10], [0x10, 0x3E, 0x12, 0x12]] {
             let mut cpu = cpu6309();
             let mut mem = program(&bytes);

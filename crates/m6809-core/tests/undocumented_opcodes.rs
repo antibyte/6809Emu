@@ -163,11 +163,22 @@ fn com_clears_overflow_flag() {
 
 #[test]
 fn x18_manipulates_cc() {
-    let mut emu = run_mc6809(&[0x18, 0xFF]);
-    emu.cpu.cc = Flags::from_bits_truncate(0x01);
-    let step = emu.step();
-    assert_eq!(step.mnemonic, "X18");
-    assert_eq!(emu.cpu.cc.bits(), 0x02);
+    // (byte after the opcode, CC before, CC after)
+    for (mask, before, after) in [
+        (0xFF, 0x01, 0x02), // C -> V
+        (0xFF, 0x04, 0x0A), // Z -> N and V
+        (0xFB, 0x04, 0x00), // Z masked off: not in V either
+        (0x00, 0xFF, 0x00),
+        (0xFF, 0xFF, 0xFE),
+    ] {
+        let mut emu = run_mc6809(&[0x18, mask]);
+        emu.cpu.cc = Flags::from_bits_retain(before);
+        let step = emu.step();
+        assert_eq!(step.mnemonic, "X18");
+        assert_eq!(emu.cpu.cc.bits(), after, "mask {mask:02X}, CC {before:02X}");
+        // The mask is only looked at; it is the next opcode.
+        assert_eq!((emu.cpu.pc, step.cycles, step.bytes.len()), (0x0101, 3, 1));
+    }
 }
 
 #[test]
@@ -262,7 +273,8 @@ fn tfr_dp_to_y_duplicates_dp_byte() {
 
 #[test]
 fn tfr_to_s_enables_nmi() {
-    let mut emu = run_mc6809(&[0x1F, 0x14]);
+    let mut emu = run_mc6809(&[0x1F, 0x14]); // TFR X,S
+    emu.cpu.x = 0x0200;
     emu.memory.write16(0xFFFC, 0x0300);
     emu.step();
     assert!(emu.cpu.lds_encountered);
@@ -312,4 +324,188 @@ fn nmi_ignored_until_first_lds() {
     let step = emu2.step();
     assert_eq!(step.mnemonic, "NMI");
     assert_eq!(emu2.cpu.pc, 0x0300);
+}
+
+fn nzvc(emu: &Emulator) -> u8 {
+    emu.cpu.cc.bits() & 0x0F
+}
+
+#[test]
+fn store_immediate_flags_follow_the_previous_instruction() {
+    const N: u8 = 0x08;
+    const Z: u8 = 0x04;
+    const V: u8 = 0x02;
+    // (previous instruction, A, B, X, expected N/Z/V after STA #)
+    let cases: &[(&[u8], u8, u8, u16, u8)] = &[
+        (&[0x12], 0x00, 0x00, 0, N),             // NOP: always N
+        (&[0xC6, 0x00], 0x00, 0x00, 0, N),       // LDB: B plays no part
+        (&[0x86, 0x00], 0x11, 0x00, 0, Z),       // LDA: N/Z of A
+        (&[0x86, 0x80], 0x11, 0x00, 0, N),
+        (&[0xCC, 0x01, 0x00], 0x00, 0x00, 0, 0), // LDD: A only
+        (&[0x81, 0x55], 0x80, 0x00, 0, Z),       // CMPA, BITA: always Z
+        (&[0x85, 0x55], 0x80, 0x00, 0, Z),
+        (&[0x8A, 0x00], 0xFF, 0x00, 0, Z),       // ORA: N/Z of the complement of A
+        (&[0x84, 0x7F], 0x7F, 0x00, 0, N),
+        (&[0x4D], 0x01, 0x00, 0, Z),             // TSTA: N/Z/V of A - 1
+        (&[0x4D], 0x80, 0x00, 0, V),
+        (&[0x4D], 0x00, 0x00, 0, N),
+        (&[0xC3, 0x01, 0x00], 0x00, 0x00, 0, Z), // ADDD: A - 1
+        (&[0x1D], 0x55, 0x01, 0, Z),             // SEX: B - 1
+        (&[0x8C, 0x00, 0x00], 0x00, 0x00, 0x8012, V), // CMPX: high byte - 1
+        (&[0x10, 0x83, 0x00, 0x00], 0x01, 0x23, 0, Z), // CMPD (SUBD would use A, too)
+        (&[0x10, 0x83, 0x01, 0x00], 0x01, 0x23, 0, N), // ... but the result counts
+        (&[0x30, 0x84], 0x00, 0x00, 0x0100, Z),  // LEAX: (high | low) - 1
+        (&[0x30, 0x84], 0x00, 0x00, 0x8000, V),
+        (&[0x30, 0x84], 0x00, 0x00, 0x1234, 0),
+        (&[0x10, 0x4D], 0x01, 0x00, 0, Z),       // prefixed page-1 opcode: like TSTA
+    ];
+    for &(previous, a, b, x, expected) in cases {
+        for carry in [0u8, 1] {
+            let mut program = previous.to_vec();
+            program.extend([0x87, 0x5A]); // STA #$5A
+            let mut emu = run_mc6809(&program);
+            (emu.cpu.a, emu.cpu.b, emu.cpu.x) = (a, b, x);
+            emu.step();
+            emu.cpu.cc = Flags::from_bits_retain((emu.cpu.cc.bits() & 0xF0) | carry);
+            let step = emu.step();
+            assert_eq!((step.mnemonic.as_str(), step.cycles), ("XST", 2));
+            assert_eq!(nzvc(&emu), expected | carry, "after {previous:02X?}, A={a:02X}");
+        }
+        // With a prefix the previous instruction does not matter.
+        let mut program = previous.to_vec();
+        program.extend([0x10, 0xC7, 0x5A]);
+        let mut emu = run_mc6809(&program);
+        (emu.cpu.a, emu.cpu.b, emu.cpu.x) = (a, b, x);
+        emu.step();
+        emu.cpu.cc = Flags::from_bits_retain(0x07);
+        assert_eq!(emu.step().cycles, 3);
+        assert_eq!(nzvc(&emu), N | 0x01, "$10C7 after {previous:02X?}");
+    }
+}
+
+#[test]
+fn store16_immediate_patches_its_second_operand_byte() {
+    let cases: [(&[u8], u16, u32); 6] = [
+        (&[0x8F], 0xAB12, 3),       // STX #
+        (&[0xCF], 0xAB34, 3),       // STU #
+        (&[0x10, 0x8F], 0xAB56, 4), // STY #
+        (&[0x10, 0xCF], 0xAB78, 4), // STS #
+        (&[0x11, 0x8F], 0xAB12, 4), // STX #
+        (&[0x11, 0xCF], 0xAB34, 4), // STU #
+    ];
+    for (opcode, value, cycles) in cases {
+        let mut program = opcode.to_vec();
+        program.extend([0xEE, 0xDD, 0x12, 0x12]);
+        let mut emu = run_mc6809(&program);
+        (emu.cpu.x, emu.cpu.u) = (0xAB12, 0xAB34);
+        (emu.cpu.y, emu.cpu.s) = (0xAB56, 0xAB78);
+        let step = emu.step();
+        let operand = 0x0100 + opcode.len() as u16;
+        assert_eq!(emu.cpu.pc, operand + 2, "{opcode:02X?} is opcode + 2 bytes");
+        assert_eq!(step.bytes.len(), opcode.len() + 2);
+        assert_eq!(step.cycles, cycles);
+        assert_eq!(emu.memory.read8(operand), 0xEE, "first operand byte is kept");
+        assert_eq!(emu.memory.read8(operand + 1), value as u8, "{opcode:02X?}");
+        assert_eq!(emu.memory.read8(operand + 2), 0x12, "nothing after it changes");
+    }
+    // CMPA leaves Z behind, but a register low byte other than 0 clears it.
+    for (x, flags) in [(0x1200, 0x04), (0x1201, 0x00)] {
+        let mut emu = run_mc6809(&[0x81, 0x00, 0x8F, 0x00, 0x00]);
+        emu.cpu.x = x;
+        emu.step();
+        emu.step();
+        assert_eq!(nzvc(&emu), flags, "STX # with X={x:04X}");
+    }
+}
+
+#[test]
+fn opcode_108d_is_a_short_bsr() {
+    let mut emu = run_mc6809(&[0x10, 0x8D, 0x10, 0x00]);
+    emu.cpu.s = 0x0200;
+    let step = emu.step();
+    assert_eq!((step.mnemonic.as_str(), step.cycles), ("BSR", 8));
+    assert_eq!(emu.cpu.pc, 0x0113);
+    assert_eq!(emu.memory.read16(emu.cpu.s), 0x0103, "one offset byte");
+}
+
+#[test]
+fn xres_does_not_set_e() {
+    for cc in [0x00u8, 0x50, 0x80] {
+        let mut emu = run_mc6809(&[0x3E]);
+        emu.cpu.s = 0x0200;
+        emu.cpu.cc = Flags::from_bits_retain(cc);
+        emu.memory.write16(0xFFFE, 0xC000);
+        let step = emu.step();
+        assert_eq!(step.cycles, 19);
+        assert_eq!(emu.cpu.s, 0x0200 - 12, "still the entire state");
+        assert_eq!(emu.memory.read8(emu.cpu.s), cc, "stacked CC");
+        assert_eq!(emu.cpu.cc.bits(), cc);
+    }
+}
+
+#[test]
+fn undocumented_opcodes_with_prefix_cost_one_more_cycle() {
+    let cases: [(&[u8], u32); 12] = [
+        (&[0x10, 0x3E], 20),
+        (&[0x11, 0x3E], 20),
+        (&[0x10, 0x87, 0x00], 3),
+        (&[0x11, 0xC7, 0x00], 3),
+        (&[0x10, 0xC3, 0x00, 0x01], 5),
+        (&[0x10, 0xD3, 0x00], 7),
+        (&[0x10, 0xE3, 0x84], 7),
+        (&[0x10, 0xF3, 0x20, 0x00], 8),
+        (&[0x11, 0xC3, 0x00, 0x01], 5),
+        (&[0x11, 0xD3, 0x00], 7),
+        (&[0x11, 0xE3, 0x84], 7),
+        (&[0x11, 0xF3, 0x20, 0x00], 8),
+    ];
+    for (program, cycles) in cases {
+        let mut emu = run_mc6809(program);
+        emu.cpu.s = 0x0200;
+        assert_eq!(emu.step().cycles, cycles, "{program:02X?}");
+    }
+}
+
+#[test]
+fn xaddu_adds_to_u_with_the_high_byte_forced_to_ff() {
+    let mut emu = run_mc6809(&[0x11, 0xC3, 0x00, 0x01]);
+    emu.cpu.u = 0x12FF; // counts as $FFFF
+    emu.step();
+    assert_eq!(nzvc(&emu), 0x05, "Z and C");
+    assert_eq!(emu.cpu.u, 0x12FF, "U itself is unchanged");
+}
+
+#[test]
+fn undefined_indexed_postbytes() {
+    // LDB with every register: (postbyte, extra bytes, address read, cycles)
+    for reg in 0..4u8 {
+        let r = reg << 5;
+        let base = 0x2000 + 0x100 * u16::from(reg);
+        let cases = [
+            (0x87 | r, base + 0x0F, 5, 2),
+            (0x8A | r, 0x01FF, 8, 2),
+            (0x8E | r, 0xFFFF, 9, 2),
+            (0x8F | r, 0x3344, 6, 4),
+        ];
+        for (postbyte, addr, cycles, length) in cases {
+            for indirect in [false, true] {
+                let postbyte = postbyte | if indirect { 0x10 } else { 0 };
+                let mut emu = run_mc6809(&[0xE6, postbyte, 0x33, 0x44]);
+                (emu.cpu.x, emu.cpu.y, emu.cpu.u, emu.cpu.s) = (0x2000, 0x2100, 0x2200, 0x2300);
+                emu.cpu.a = 0x0F;
+                if indirect {
+                    emu.memory.write16(addr, 0x4000);
+                    emu.memory.write8(0x4000, 0x77);
+                } else {
+                    emu.memory.write8(addr, 0x77);
+                }
+                let step = emu.step();
+                assert_eq!(emu.cpu.b, 0x77, "postbyte {postbyte:02X}");
+                assert_eq!(step.cycles, cycles + 3 * u32::from(indirect), "{postbyte:02X}");
+                assert_eq!(emu.cpu.pc, 0x0100 + length, "{postbyte:02X}");
+                let a = if postbyte & 0x0F == 0x0A { 0x0F & 0x33 } else { 0x0F };
+                assert_eq!(emu.cpu.a, a, "A after {postbyte:02X}");
+            }
+        }
+    }
 }
