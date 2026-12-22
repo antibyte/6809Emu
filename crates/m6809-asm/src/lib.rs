@@ -958,7 +958,7 @@ fn encode_instruction(
         Enc::Tfm(fixed) => encode_tfm(fixed, need()?, line_no),
         Enc::Branch(opcode) => {
             let target = env.eval(operand.unwrap_or("*"), line_no)?;
-            let delta = target - (i64::from(env.pc) + 2);
+            let delta = relative_offset(target, i64::from(env.pc) + 2, line_no)?;
             if !(-128..=127).contains(&delta) {
                 return err(line_no, format!("branch out of range: delta={delta}"));
             }
@@ -966,15 +966,24 @@ fn encode_instruction(
         }
         Enc::LongBranch(opcode) => {
             let target = env.eval(operand.unwrap_or("*"), line_no)?;
-            let delta = target - (i64::from(env.pc) + opcode.len() as i64 + 2);
-            if !(-32768..=32767).contains(&delta) {
-                return err(line_no, format!("long branch out of range: delta={delta}"));
-            }
+            let next = i64::from(env.pc) + opcode.len() as i64 + 2;
+            let delta = relative_offset(target, next, line_no)?;
             let mut bytes = opcode.to_vec();
-            bytes.extend((delta as i16).to_be_bytes());
+            bytes.extend(delta.to_be_bytes());
             Ok(bytes)
         }
     }
+}
+
+/// Offset from `next` (the address after the instruction) to `target`. PC wraps
+/// around at 64K, so a 16-bit offset reaches every address: `LBRA $0100` at
+/// $C000 is $40FD forward.
+fn relative_offset(target: i64, next: i64, line: usize) -> Result<i16, AsmError> {
+    let delta = target - next;
+    if !(0..=0xFFFF).contains(&target) && !(-0x8000..=0x7FFF).contains(&delta) {
+        return err(line, format!("target address out of range: {target}"));
+    }
+    Ok(delta as i16) // modulo 64K
 }
 
 fn with_prefix(prefix: u8, opcode: u8) -> Vec<u8> {
@@ -1124,17 +1133,19 @@ fn encode_indexed(
     // PC relative: n,PCR (target address)
     if register == "PCR" || register == "PC" {
         let target = env.eval(offset, line_no)?;
-        let short = target - (i64::from(postbyte_addr) + 2);
-        if is_numeric(offset) && (-128..=127).contains(&short) {
-            return Ok(vec![0x8C | ind, short as i8 as u8]);
+        if is_numeric(offset) {
+            let short = relative_offset(target, i64::from(postbyte_addr) + 2, line_no)?;
+            if (-128..=127).contains(&short) {
+                return Ok(vec![0x8C | ind, short as i8 as u8]);
+            }
         }
-        let long = target - (i64::from(postbyte_addr) + 3);
-        let long = if env.lenient { 0 } else { long };
-        if !(-32768..=32767).contains(&long) {
-            return err(line_no, format!("PCR offset out of range: {long}"));
-        }
+        let long = if env.lenient {
+            0
+        } else {
+            relative_offset(target, i64::from(postbyte_addr) + 3, line_no)?
+        };
         let mut bytes = vec![0x8D | ind];
-        bytes.extend((long as i16).to_be_bytes());
+        bytes.extend(long.to_be_bytes());
         return Ok(bytes);
     }
 
@@ -2283,5 +2294,31 @@ TABLE   FCB 1,2
         // LDBT/STBT: bit 6 of $0810 -> bit 7 of $0811
         assert_eq!(mem.read8(0x0811), 0x80);
         assert_eq!(cpu.w, 0, "CLRW");
+    }
+
+    #[test]
+    fn relative_targets_wrap_around_at_64k() {
+        let at = |org: &str, text: &str| asm_bytes(&format!("ORG {org}\n{text}\nEND"));
+        // Forwards over $FFFF and backwards over $0000
+        assert_eq!(at("$C000", "LBRA $0100"), [0x16, 0x40, 0xFD]);
+        assert_eq!(at("$0100", "LBSR $C000"), [0x17, 0xBE, 0xFD]);
+        assert_eq!(at("$C000", "LBEQ $0100"), [0x10, 0x27, 0x40, 0xFC]);
+        assert_eq!(at("$FFF0", "BRA $0005"), [0x20, 0x13]);
+        assert_eq!(at("$0000", "BRA $FFF0"), [0x20, 0xEE]);
+        assert_eq!(at("$C000", "LEAX $0100,PCR"), [0x30, 0x8D, 0x40, 0xFC]);
+        assert_eq!(at("$FFF0", "LDA $0005,PCR"), [0xA6, 0x8C, 0x12]);
+        assert_eq!(at("$C000", "FAR EQU $0100\nLDA [FAR,PCR]"), [0xA6, 0x9D, 0x40, 0xFC]);
+        // The disassembler shows the same targets.
+        for (bytes, text) in [
+            ([0x16, 0x40, 0xFD, 0x12], "LBRA $0100"),
+            ([0x30, 0x8D, 0x40, 0xFC], "LEAX $0100,PCR"),
+        ] {
+            assert_eq!(disassemble(&bytes, 0xC000)[0].text, text);
+        }
+        // A short branch still reaches only +-128 bytes, and an address beyond
+        // 64K is no address.
+        for text in ["BRA $C100", "LBRA $20000", "LEAX $20000,PCR"] {
+            assert!(assemble(&format!("ORG $C000\n{text}\nEND")).is_err(), "{text}");
+        }
     }
 }
