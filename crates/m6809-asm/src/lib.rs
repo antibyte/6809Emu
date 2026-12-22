@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use m6809_core::{Cpu, CpuVariant, Memory};
@@ -132,7 +132,37 @@ fn normalize_token(token: &str) -> String {
     token.trim_end_matches(':').to_uppercase()
 }
 
-const DIRECTIVES: [&str; 7] = ["ORG", "FCB", "FDB", "RMB", "END", "EQU", "SET"];
+/// Upper case, except for the character of a `'c` constant.
+fn fold_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        out.extend(ch.to_uppercase());
+        if ch == '\'' {
+            out.extend(chars.next());
+        }
+    }
+    out
+}
+
+/// The line without its `;` comment. A semicolon in a `"string"` or right
+/// after an apostrophe (`';`) is text.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let mut literal = false;
+    for (i, ch) in line.char_indices() {
+        match ch {
+            _ if literal => literal = false,
+            '"' => quoted = !quoted,
+            '\'' if !quoted => literal = true,
+            ';' if !quoted => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+const DIRECTIVES: [&str; 8] = ["ORG", "FCB", "FCC", "FDB", "RMB", "END", "EQU", "SET"];
 
 fn is_statement_keyword(token: &str) -> bool {
     let name = normalize_token(token);
@@ -196,6 +226,9 @@ fn parse_source_line(line: &str, indented: bool) -> ParsedLine {
 /// Symbol context for evaluating operands.
 struct Env<'a> {
     labels: &'a HashMap<String, u32>,
+    /// `EQU` / `SET` symbols defined above the current line. Their values are the
+    /// same in both passes, so they may decide the size of an index offset.
+    constants: &'a HashSet<String>,
     /// Address of the current statement (`*`).
     pc: u32,
     /// First pass: undefined symbols evaluate to 0 (only sizes matter there).
@@ -204,13 +237,18 @@ struct Env<'a> {
 
 impl Env<'_> {
     /// Evaluate `term {+|- term}` where a term is a number (`$hex`, `%bin`,
-    /// `@oct`, decimal), a label or `*`; a leading `-` negates.
+    /// `@oct`, decimal), a character (`'A`), a label or `*`; a leading `-` negates.
     fn eval(&self, text: &str, line: usize) -> Result<i64, AsmError> {
         let mut total = 0i64;
         let mut sign = 1i64;
         let mut term = String::new();
-        for ch in text.trim().chars() {
+        let mut chars = text.trim().chars();
+        while let Some(ch) = chars.next() {
             match ch {
+                '\'' if term.is_empty() => match chars.next() {
+                    Some(c) => term = u32::from(c).to_string(),
+                    None => return err(line, format!("missing character: {text}")),
+                },
                 '+' | '-' if !term.is_empty() => {
                     total += sign * self.term(&term, line)?;
                     term.clear();
@@ -240,6 +278,15 @@ impl Env<'_> {
             None if self.lenient => Ok(0),
             None => err(line, format!("undefined label: {text}")),
         }
+    }
+
+    /// Whether the value is known in pass 1 already: literals and constants
+    /// defined above.
+    fn is_constant(&self, text: &str) -> bool {
+        text.split(['+', '-'])
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .all(|t| is_numeric(t) || self.constants.contains(&normalize_token(t)))
     }
 
     fn byte(&self, text: &str, line: usize) -> Result<u8, AsmError> {
@@ -274,6 +321,7 @@ fn parse_expression(
 ) -> Result<u32, AsmError> {
     let env = Env {
         labels,
+        constants: &HashSet::new(),
         pc,
         lenient: false,
     };
@@ -318,15 +366,13 @@ fn parse_data_list(
         if p.is_empty() {
             continue;
         }
-        let value = parse_expression(p, line, labels, pc)?;
-        if words {
-            if value > 0xFFFF {
-                return err(line, format!("FDB value out of range: {p}"));
-            }
-        } else if value > 0xFF {
-            return err(line, format!("FCB value out of range: {p}"));
+        let value = parse_expression(p, line, labels, pc)? as i32;
+        let (name, max) = if words { ("FDB", 0xFFFF) } else { ("FCB", 0xFF) };
+        // Negative numbers in two's complement, as for immediate operands.
+        if !(-(max / 2) - 1..=max).contains(&value) {
+            return err(line, format!("{name} value out of range: {p}"));
         }
-        values.push(value);
+        values.push((value & max) as u32);
     }
     Ok(values)
 }
@@ -337,6 +383,23 @@ fn data_list_len(text: &str) -> u32 {
     text.split(',').filter(|p| !p.trim().is_empty()).count() as u32
 }
 
+/// `FCC "TEXT"` with any delimiter, optionally followed by bytes: `FCC "TEXT",13,0`.
+/// Returns the text and the list after it.
+fn split_string(operand: &str, line: usize) -> Result<(&str, &str), AsmError> {
+    let operand = operand.trim_start();
+    let Some(quote) = operand.chars().next() else {
+        return err(line, "missing string");
+    };
+    let body = &operand[quote.len_utf8()..];
+    let Some((text, rest)) = body.split_once(quote) else {
+        return err(line, format!("string is not closed with {quote}"));
+    };
+    if !text.is_ascii() {
+        return err(line, format!("only ASCII characters are allowed: {text}"));
+    }
+    Ok((text, rest.trim_start().strip_prefix(',').unwrap_or("")))
+}
+
 // ── Two-pass assembly ────────────────────────────────────────────────────
 
 fn advance_pc_for_statement(
@@ -345,21 +408,31 @@ fn advance_pc_for_statement(
     scan_pc: &mut u32,
     origin: &mut u32,
     labels: &HashMap<String, u32>,
+    constants: &HashSet<String>,
 ) -> Result<(), AsmError> {
     if statement.is_empty() {
         return Ok(());
     }
 
-    let upper = statement.to_uppercase();
+    let upper = fold_case(statement);
     let parts: Vec<&str> = upper.split_whitespace().collect();
     if lookup(parts[0]).is_some() {
-        *scan_pc += statement_size(statement, &parts, *scan_pc, line_no, labels)?;
+        let env = Env {
+            labels,
+            constants,
+            pc: *scan_pc,
+            lenient: true,
+        };
+        *scan_pc += statement_size(statement, &parts, &env, line_no)?;
     } else if upper.starts_with("ORG ") {
         let addr = parse_number(statement[4..].trim(), line_no)?;
         *scan_pc = addr;
         *origin = addr;
     } else if upper.starts_with("FCB") {
         *scan_pc += data_list_len(&statement[3..]);
+    } else if upper.starts_with("FCC") {
+        let (text, rest) = split_string(&statement[3..], line_no)?;
+        *scan_pc += text.len() as u32 + data_list_len(rest);
     } else if upper.starts_with("FDB") {
         *scan_pc += data_list_len(&statement[3..]) * 2;
     } else if upper.starts_with("RMB ") {
@@ -378,32 +451,26 @@ fn advance_pc_for_statement(
 
 /// Instruction length in pass 1. Branches have fixed sizes; everything else is
 /// encoded with undefined labels read as 0, which never changes the size
-/// (symbolic addresses always use the long forms).
+/// (symbolic addresses always use the long forms; index offsets made of `EQU`
+/// constants defined above are known here already and use the short ones).
 fn statement_size(
     statement: &str,
     parts: &[&str],
-    pc: u32,
+    env: &Env,
     line_no: usize,
-    labels: &HashMap<String, u32>,
 ) -> Result<u32, AsmError> {
     match lookup(parts[0]) {
         Some(Enc::Branch(_)) => Ok(2),
         Some(Enc::LongBranch(op)) => Ok(op.len() as u32 + 2),
-        _ => {
-            let env = Env {
-                labels,
-                pc,
-                lenient: true,
-            };
-            Ok(encode_instruction(statement, &env, line_no, parts)?.len() as u32)
-        }
+        _ => Ok(encode_instruction(statement, env, line_no, parts)?.len() as u32),
     }
 }
 
 /// Assemble source text into machine code.
 ///
 /// Supports common directives and instructions:
-/// - `ORG $addr`, `FCB $01,2,3` / `FDB $1234,label`, `RMB n`, `EQU`/`SET`, `END`
+/// - `ORG $addr`, `FCB $01,2,'A` / `FDB $1234,label`, `FCC "TEXT",13,0`, `RMB n`,
+///   `EQU`/`SET`, `END`
 /// - Labels: `start:` or inline `start LDA #$42`
 /// - The complete MC6809 and HD6309 instruction set with Motorola syntax
 ///   (`#imm`, `<dp`, `>ext`, auto-sized `$addr`, all indexed modes incl. the
@@ -411,15 +478,16 @@ fn statement_size(
 pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
     let mut origin: u32 = 0x0100;
     let mut pc: u32 = origin;
-    let mut output: Vec<(u32, u8)> = Vec::new();
+    let mut output: BTreeMap<u32, u8> = BTreeMap::new();
     let mut labels: HashMap<String, u32> = HashMap::new();
+    let mut constants: HashSet<String> = HashSet::new();
 
     // (line number, text without comment, starts with blanks)
     let lines: Vec<(usize, String, bool)> = source
         .lines()
         .enumerate()
         .map(|(i, l)| {
-            let text = l.split(';').next().unwrap_or("");
+            let text = strip_comment(l);
             (i + 1, text.trim().to_string(), text.starts_with([' ', '\t']))
         })
         .filter(|(_, l, _)| !l.is_empty())
@@ -434,6 +502,7 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
             if upper.starts_with("EQU ") || upper.starts_with("SET ") {
                 let value =
                     parse_expression(parsed.statement[4..].trim(), *line_no, &labels, scan_pc)?;
+                constants.insert(name.clone());
                 labels.insert(name, value);
             } else {
                 labels.insert(name, scan_pc);
@@ -442,18 +511,26 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
         if upper == "END" {
             break;
         }
-        advance_pc_for_statement(&parsed.statement, *line_no, &mut scan_pc, &mut origin, &labels)?;
+        advance_pc_for_statement(
+            &parsed.statement,
+            *line_no,
+            &mut scan_pc,
+            &mut origin,
+            &labels,
+            &constants,
+        )?;
     }
 
     // Second pass: emit bytes.
     let mut line_map: HashMap<usize, u16> = HashMap::new();
+    constants.clear();
     for (line_no, line, indented) in lines {
         let parsed = parse_source_line(&line, indented);
         if parsed.statement.is_empty() {
             continue;
         }
 
-        let upper = parsed.statement.to_uppercase();
+        let upper = fold_case(&parsed.statement);
         let parts: Vec<&str> = upper.split_whitespace().collect();
         if upper.starts_with("ORG ") {
             pc = parse_number(parsed.statement[4..].trim(), line_no)?;
@@ -467,6 +544,16 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
                 record_line(&mut line_map, line_no, pc);
                 for value in parse_data_list(&parsed.statement[3..], line_no, false, &labels, pc)? {
                     emit(&mut output, pc, value as u8);
+                    pc += 1;
+                }
+                continue;
+            }
+            if upper.starts_with("FCC") {
+                record_line(&mut line_map, line_no, pc);
+                let (text, rest) = split_string(&parsed.statement[3..], line_no)?;
+                let rest = parse_data_list(rest, line_no, false, &labels, pc)?;
+                for byte in text.bytes().chain(rest.into_iter().map(|v| v as u8)) {
+                    emit(&mut output, pc, byte);
                     pc += 1;
                 }
                 continue;
@@ -491,6 +578,13 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
                 continue;
             }
             if upper.starts_with("EQU ") || upper.starts_with("SET ") {
+                if let Some(name) = parsed.label {
+                    // SET may give a symbol several values one after the other.
+                    let value =
+                        parse_expression(parsed.statement[4..].trim(), line_no, &labels, pc)?;
+                    constants.insert(name.clone());
+                    labels.insert(name, value);
+                }
                 continue;
             }
         }
@@ -498,6 +592,7 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
         record_line(&mut line_map, line_no, pc);
         let env = Env {
             labels: &labels,
+            constants: &constants,
             pc,
             lenient: false,
         };
@@ -516,8 +611,8 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
         });
     }
 
-    let min_addr = output.iter().map(|(a, _)| *a).min().unwrap_or(origin);
-    let max_addr = output.iter().map(|(a, _)| *a).max().unwrap_or(min_addr);
+    let min_addr = output.keys().next().copied().unwrap_or(origin);
+    let max_addr = output.keys().next_back().copied().unwrap_or(min_addr);
     let mut bin = vec![0u8; (max_addr - min_addr + 1) as usize];
     for (addr, byte) in &output {
         let idx = (*addr - min_addr) as usize;
@@ -539,12 +634,8 @@ fn record_line(line_map: &mut HashMap<usize, u16>, line: usize, addr: u32) {
     line_map.entry(line).or_insert(addr as u16);
 }
 
-fn emit(out: &mut Vec<(u32, u8)>, addr: u32, byte: u8) {
-    if let Some(existing) = out.iter_mut().find(|(a, _)| *a == addr) {
-        existing.1 = byte;
-    } else {
-        out.push((addr, byte));
-    }
+fn emit(out: &mut BTreeMap<u32, u8>, addr: u32, byte: u8) {
+    out.insert(addr, byte);
 }
 
 // ── Instruction table ────────────────────────────────────────────────────
@@ -1065,7 +1156,7 @@ fn encode_indexed(
     env: &Env,
     line_no: usize,
 ) -> Result<Vec<u8>, AsmError> {
-    let op = operand.trim().to_uppercase();
+    let op = fold_case(operand.trim());
     let indirect = op.starts_with('[') && op.ends_with(']');
     let inner = if indirect { op[1..op.len() - 1].trim() } else { op.as_str() };
     let ind = if indirect { 0x10 } else { 0x00 };
@@ -1169,7 +1260,7 @@ fn encode_indexed(
 
     // Constant offset: 5-bit (not indirect), 8-bit, 16-bit; labels use 16 bits.
     let value = env.eval(offset, line_no)?;
-    let numeric = is_numeric(offset);
+    let numeric = env.is_constant(offset);
     if numeric && !indirect && (-16..=15).contains(&value) {
         return Ok(vec![reg | (value as u8 & 0x1F)]);
     }
@@ -2320,5 +2411,46 @@ TABLE   FCB 1,2
         for text in ["BRA $C100", "LBRA $20000", "LEAX $20000,PCR"] {
             assert!(assemble(&format!("ORG $C000\n{text}\nEND")).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn strings_and_character_constants() {
+        assert_eq!(asm_bytes("FCC \"Hi; you\",13,0 ; comment"), b"Hi; you\r\0");
+        assert_eq!(asm_bytes("text FCC /A,B/"), b"A,B");
+        assert_eq!(asm_bytes("FCB 'A,'b,'; ; comment"), b"Ab;");
+        assert_eq!(asm_bytes("LDA #'a\nCMPA #'+\nLDB #'A+1"), [0x86, b'a', 0x81, b'+', 0xC6, b'B']);
+        // Labels after a string are where the string ends.
+        assert_eq!(asm_bytes("ORG 0\nFCC \"ABC\",0\nend1 FDB end1"), [65, 66, 67, 0, 0, 4]);
+        assert!(assemble("FCC \"ABC").is_err());
+        assert!(assemble("FCC").is_err());
+    }
+
+    #[test]
+    fn known_constants_use_short_index_offsets() {
+        let source = "SIZE EQU 5\nBIG EQU 100\nLDA SIZE,X\nLDA BIG-1,X\nLDA LATE,X\nLATE EQU 1";
+        assert_eq!(
+            asm_bytes(source),
+            [0xA6, 0x05, 0xA6, 0x88, 99, 0xA6, 0x89, 0x00, 0x01],
+            "a constant defined further down keeps the long form"
+        );
+        // Labels and direct addressing are as before.
+        assert_eq!(asm_bytes("N EQU 5\nLDA N"), [0xB6, 0x00, 0x05]);
+    }
+
+    #[test]
+    fn data_may_be_negative() {
+        assert_eq!(
+            asm_bytes("A NOP\nB FCB -1,-128\n FDB -2,A-B,-$8000"),
+            [0x12, 0xFF, 0x80, 0xFF, 0xFE, 0xFF, 0xFF, 0x80, 0x00]
+        );
+        for text in ["FCB -129", "FCB 256", "FDB -32769", "FDB 65536"] {
+            assert!(assemble(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn set_changes_a_symbol_from_line_to_line() {
+        let source = "N SET 1\nLDA #N\nLDB N,X\nN SET 200\nLDA #N\nLDB N,X";
+        assert_eq!(asm_bytes(source), [0x86, 1, 0xE6, 1, 0x86, 200, 0xE6, 0x89, 0, 200]);
     }
 }

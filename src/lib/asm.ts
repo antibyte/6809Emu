@@ -15,7 +15,7 @@ export interface InstructionDoc {
   variant?: "6809" | "6309" | "both";
 }
 
-export const DIRECTIVES = ["ORG", "FCB", "FDB", "RMB", "EQU", "SET", "END"] as const;
+export const DIRECTIVES = ["ORG", "FCB", "FCC", "FDB", "RMB", "EQU", "SET", "END"] as const;
 
 export const REGISTERS = [
   "A", "B", "D", "X", "Y", "U", "S", "PC", "DP", "CC",
