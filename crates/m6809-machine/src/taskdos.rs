@@ -47,11 +47,16 @@ const SOURCES: [(&str, &str); 13] = [
 ];
 
 /// Files on the disk with the games.
-const GAMES: [(&str, &str); 3] = [
+const GAMES: [(&str, &str); 4] = [
     ("MUNCH", include_str!("../taskdos/munch.asm")),
     ("BLOCKS", include_str!("../taskdos/blocks.asm")),
     ("VDP", include_str!("../taskdos/vdp.asm")),
+    ("AY", include_str!("../taskdos/ay.asm")),
 ];
+
+/// Where TaskDOS looks for the AY-3-8910. Its usual place, $FF40, belongs to the
+/// disk controller on the CoCo.
+pub const AY_BASE: u16 = 0xFF60;
 
 const README: &str = include_str!("../taskdos/readme.txt");
 

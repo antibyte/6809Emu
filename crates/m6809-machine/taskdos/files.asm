@@ -520,6 +520,7 @@ EX3     LEAU 32,U
         CMPU #FTEND
         BNE EX1
         JSR VCLOSE
+        JSR ACLOSE
         ORCC #$50
         LDX CURP
         LDS #KSTACK      ; its own stack is freed now
@@ -1399,14 +1400,15 @@ SYSNAM  FCC "EXIT  PUTC  PUTS  PUTNL PUTHEXPUTDECGETC  KEY   GETLIN"
         FCC "DELETERENAMEDISKIOSPAWN WAIT  KILL  SLEEP YIELD ALLOC FREE  RESIZE"
         FCC "TICKS GETTIMSETTIMPERRORBREAK SYSTAB"
         FCC "DRIVE ABORT FFIRSTFNEXT "
-        FCC "VOPEN VCLOSEVREG  VWRITEVREAD VFILL VSYNC HELD  ",0
+        FCC "VOPEN VCLOSEVREG  VWRITEVREAD VFILL VSYNC HELD  "
+        FCC "AOPEN ACLOSEAREG  ",0
 
 ; Print the message for error B
 PERROR  PSHS D,X
         LDX #ERRM
         JSR PUTS
         DECB
-        CMPB #17
+        CMPB #18
         BLO PE1
         INCB             ; a program's own number
         CLRA
@@ -1440,3 +1442,4 @@ ERRS    FCC "END OF FILE",0
         FCC "FILE EXISTS",0
         FCC "NO SUCH TASK",0
         FCC "NO VIDEO CHIP",0
+        FCC "NO SOUND CHIP",0

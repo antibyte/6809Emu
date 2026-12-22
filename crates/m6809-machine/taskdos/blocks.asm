@@ -1,10 +1,12 @@
 ; BLOCKS - FILL ROWS WITH FALLING PIECES
-; FOR THE VIDEO CHIP TMS9918A
+; FOR THE VIDEO CHIP TMS9918A AND THE
+; SOUND CHIP AY-3-8910
 
         ORG 0
         FCC "TX"
         FDB PEND,START,$0400
         INCLUDE VDP
+        INCLUDE AY
 
 PX      EQU 16           ; COLUMN AND ROW OF THE PIECE
 PY      EQU 17
@@ -126,6 +128,8 @@ GA1     CLR ,X+
         LBSR FIELD
         LBSR DEAL
         LBSR FRESH
+        LEAX T_PLAY,PCR
+        LBSR TUNE
 LOOP    TST <NEW
         BEQ LO1
         CLR <NEW
@@ -212,10 +216,12 @@ LOCK    LDX <BRD
 
 PAUSE   LEAX M_PAUSE,PCR
         LBSR SIGN
+        INC <HOLD
 PA1     LBSR FRAME
         BSR QUITL
         CMPA #'P
         BNE PA1
+        CLR <HOLD
         INC <NEW
         LBRA LOOP
 QUITL   LBRA QUIT
@@ -242,8 +248,8 @@ PACE    LEAX SPEEDS,PCR
 
 OVER    LEAS 2,S
         LBSR DRAW
-        LEAX S_OVER,PCR
-        STX <SNDP
+        LEAX T_OVER,PCR
+        LBSR TUNE
         LDX #WELL+608    ; FILL THE WELL FROM BELOW
 OV1     LBSR FRAME
         LBSR FRAME
@@ -680,7 +686,7 @@ HELPT   FCC "LEFT RIGHT     MOVE",0
         FCC "UP             TURN",0
         FCC "DOWN         FASTER",0
         FCC "SPACE          DROP",0
-        FCC "P             PAUSE",0
+        FCC "P PAUSE     M MUSIC",0
         FCC "Q               END",0
         FCC "                   ",0
         FCC "PRESS SPACE TO PLAY",0
@@ -736,17 +742,65 @@ LOGO    FCB $E0,$90,$E0,$90,$E0
         FCB $90,$A0,$C0,$A0,$90
         FCB $70,$80,$60,$10,$E0
 
-; SOUNDS: HALF PERIODS OF 21 CYCLES * N
-S_MOVE  FCB 60,0
-S_TURN  FCB 45,34,0
-S_DROP  FCB 90,130,190,250,0
-S_ROW   FCB 60,60,48,48,40,40,30,30,30,0
-S_FOUR  FCB 60,48,40,30,60,48,40,30,24,24,20,20
-        FCB 15,15,15,0
-S_LEVEL FCB 40,40,1,40,40,1,30,30,30,30,0
-S_OVER  FCB 40,40,45,45,50,50,57,57,64,64,72,72
-        FCB 80,80,90,90,101,101,114,114,128,128
-        FCB 150,150,180,180,220,220,250,250,0
+; MUSIC: MELODY, BASS, CHORDS WITH DRUMS
+T_PLAY  FDB T_PLAY1-T_PLAY,T_PLAY2-T_PLAY,T_PLAY3-T_PLAY
+T_PLAY1 FCB $C0,$A1,$49,$8B,$45,$96,$42,$8B,$44,$45
+        FCB $A1,$47,$8B,$49,$96,$4A,$47,$A1,$47,$8B
+        FCB $44,$96,$40,$8B,$42,$44,$A1,$45,$8B,$47
+        FCB $96,$49,$45,$A1,$52,$8B,$50,$96,$4A,$8B
+        FCB $49,$47,$A1,$4A,$8B,$49,$96,$47,$8B,$45
+        FCB $44,$96,$44,$47,$51,$8B,$4A,$49,$96,$52
+        FCB $49,$42,$00,$8B,$50,$49,$45,$49,$96,$50
+        FCB $50,$8B,$4A,$47,$44,$47,$96,$4A,$4A,$8B
+        FCB $49,$45,$42,$45,$96,$49,$49,$8B,$47,$44
+        FCB $41,$44,$AC,$47,$96,$45,$8B,$47,$49,$96
+        FCB $4A,$52,$50,$8B,$4A,$49,$96,$47,$44,$8B
+        FCB $49,$47,$44,$41,$44,$47,$49,$51,$A1,$52
+        FCB $8B,$49,$96,$42,$00,$FF
+T_PLAY2 FCB $C2,$96,$22,$29,$22,$29,$27,$32,$27,$32
+        FCB $20,$27,$20,$27,$25,$30,$25,$30,$2A,$25
+        FCB $2A,$25,$27,$22,$27,$22,$29,$24,$29,$31
+        FCB $32,$29,$22,$00,$25,$30,$25,$30,$20,$27
+        FCB $20,$27,$22,$29,$22,$29,$29,$24,$8B,$29
+        FCB $2B,$31,$29,$96,$2A,$25,$2A,$25,$20,$27
+        FCB $20,$27,$29,$24,$29,$31,$32,$29,$22,$00
+        FCB $FF
+T_PLAY3 FCB $C1,$8B,$0E,$39,$0D,$35,$0E,$39,$0D,$35
+        FCB $0E,$3A,$0D,$37,$0E,$3A,$0D,$37,$0E,$37
+        FCB $0D,$34,$0E,$37,$0D,$34,$0E,$39,$0D,$35
+        FCB $0E,$39,$0C,$35,$0E,$3A,$0D,$35,$0E,$3A
+        FCB $0D,$35,$0E,$3A,$0D,$37,$0E,$3A,$0D,$37
+        FCB $0E,$41,$0D,$37,$0E,$41,$0D,$37,$0E,$39
+        FCB $0D,$35,$0E,$39,$0C,$35,$0E,$39,$0D,$35
+        FCB $0E,$39,$0D,$35,$0E,$37,$0D,$34,$0E,$37
+        FCB $0D,$34,$0E,$39,$0D,$35,$0E,$39,$0D,$35
+        FCB $0E,$41,$0D,$37,$0E,$41,$0C,$37,$0E,$3A
+        FCB $0D,$35,$0E,$3A,$0D,$35,$0E,$37,$0D,$34
+        FCB $0E,$37,$0D,$34,$0E,$41,$0D,$37,$0E,$41
+        FCB $0D,$37,$0E,$39,$0D,$35,$0E,$39,$0C,$35
+        FCB $FF
+; GAME OVER
+T_OVER  FDB T_OVER1-T_OVER,T_OVER2-T_OVER,T_OVER3-T_OVER
+T_OVER1 FCB $C4,$89,$52,$49,$45,$42,$4A,$47,$44,$41
+        FCB $A4,$42,$00,$FE
+T_OVER2 FCB $C2,$92,$32,$29,$27,$29,$A4,$22,$00,$FE
+T_OVER3 FCB $C1,$92,$45,$42,$47,$44,$A4,$35,$00,$FE
+
+; SOUNDS
+S_MOVE  FCB 11,0,176,8,0,176,0
+S_TURN  FCB 12,0,132,12,0,100,8,0,100,0
+S_DROP  FCB 31,1,48,30,1,172,28,2,92,26,3,63
+        FCB 23,3,255,0
+S_ROW   FCB 14,0,176,10,0,176,14,0,141,10,0,141
+        FCB 14,0,117,10,0,117,14,0,88,76,0,88
+        FCB 74,0,88,71,0,88,0
+S_FOUR  FCB 14,0,176,14,0,141,14,0,117,14,0,88
+        FCB 14,0,176,14,0,141,14,0,117,14,0,88
+        FCB 14,0,70,14,0,70,14,0,59,14,0,59
+        FCB 78,0,44,76,0,44,74,0,44,72,0,44
+        FCB 0
+S_LEVEL FCB 78,0,117,32,0,0,78,0,117,32,0,0
+        FCB 142,0,88,75,0,88,72,0,88,0
 
 ; COLOURS OF THE LETTERS IN THE THREE THIRDS
 SHADES  FCB $F1,$F1,$F1,$E1,$E1,$E1,$E1,$11

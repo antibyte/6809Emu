@@ -59,7 +59,7 @@ VREG    PSHS B
         STB VCTRL
         PULS B,PC
 
-; Give it back: picture and sound off.
+; Give it back: picture off.
 VCLOSE  PSHS D
         LDA VOWN
         CMPA CURPID
@@ -67,8 +67,6 @@ VCLOSE  PSHS D
         CLR VOWN
         LDD #$8001
         BSR VREG
-        LDA #$34
-        STA $FF23
 VC1     PULS D,PC
 
 ; Y bytes from memory at X to the video memory at U
@@ -148,5 +146,63 @@ KY1     LDB ,-X
         RTS
 KY2     PULS CC,B,X,U
         ORCC #1
+        RTS
+
+; ---- sound chip AY-3-8910 ----
+; $FF60 takes the number of a register, $FF61 its value. One program at a time
+; has the chip; it falls silent when that program ends.
+
+AADDR   EQU $FF60
+ADATA   EQU $FF61
+AOWN    EQU $D9E9        ; id of the program that has it
+E_NOAY  EQU 18
+
+; Take it, with all voices off.
+AOPEN   PSHS CC,D
+        ORCC #$50
+        LDB #E_USE
+        LDA AOWN
+        BEQ AO1
+        CMPA CURPID
+        BNE AO3
+AO1     LDD #$A50B       ; is there one? This register keeps all bits
+        BSR AREG
+        LDB #E_NOAY
+        CMPA ADATA
+        BNE AO3
+        COMA
+        STA ADATA
+        CMPA ADATA
+        BNE AO3
+        LDA CURPID
+        STA AOWN
+        BSR ASTILL
+        PULS CC,D
+        ANDCC #$FE
+        RTS
+AO3     STB 2,S
+        PULS CC,D
+        ORCC #1
+        RTS
+
+; Give it back.
+ACLOSE  PSHS D
+        LDA AOWN
+        CMPA CURPID
+        BNE AC1
+        CLR AOWN
+        BSR ASTILL
+AC1     PULS D,PC
+
+; Registers 0-13 to 0, all voices off
+ASTILL  LDD #13
+AS1     BSR AREG
+        DECB
+        BPL AS1
+        LDD #$3F07
+
+; A=value for register B
+AREG    STB AADDR
+        STA ADATA
         RTS
 KEND

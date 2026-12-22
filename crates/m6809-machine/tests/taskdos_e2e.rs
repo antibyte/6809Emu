@@ -92,7 +92,7 @@ fn boot() -> Emulator {
     apply_machine(&mut emu, MachineKind::Coco2);
     disk_start_taskdos(&mut emu).unwrap();
     wait_until(&mut emu, 20, "TaskDOS", at_prompt);
-    assert_eq!(lines(&emu), ["TASKDOS 1.2 - TRY HELP OR MC", "1 0:>"]);
+    assert_eq!(lines(&emu), ["TASKDOS 1.3 - TRY HELP OR MC", "1 0:>"]);
     emu
 }
 
@@ -800,6 +800,7 @@ fn one_program_at_a_time_has_the_video_chip() {
     press(&mut emu, "Home", "Home");
     wait_for(&mut emu, "2 0:>", 5);
     wait_until(&mut emu, 2, "no picture", |emu| !vdp_display_on(emu));
+    wait_until(&mut emu, 1, "silence", |emu| loudness(emu) == [0; 3]);
     assert_eq!(command(&mut emu, "MUNCH", 10).last().unwrap(), "ERROR: IN USE");
     clear_with(&mut emu, "1");
     wait_until(&mut emu, 2, "the picture", vdp_display_on);
@@ -811,4 +812,104 @@ fn one_program_at_a_time_has_the_video_chip() {
 
     set_vdp_config(&mut emu, VdpConfig { enabled: false, base_addr: VDP_DEFAULT_BASE });
     assert_eq!(command(&mut emu, "BLOCKS", 10).last().unwrap(), "ERROR: NO VIDEO CHIP");
+}
+
+/// Loudness of the three voices of the sound chip.
+fn loudness(emu: &Emulator) -> [u8; 3] {
+    let registers = get_ay_state(emu).unwrap().registers;
+    [registers[8], registers[9], registers[10]]
+}
+
+/// Period of the second voice, the bass of the music.
+fn bass(emu: &Emulator) -> u16 {
+    let registers = get_ay_state(emu).unwrap().registers;
+    u16::from_be_bytes([registers[3], registers[2]])
+}
+
+/// The disk controller covers the usual address of the AY-3-8910.
+#[test]
+fn taskdos_moves_the_sound_chip_out_of_the_way() {
+    let mut emu = Emulator::new();
+    apply_machine(&mut emu, MachineKind::Coco2);
+    set_ay_config(&mut emu, AyConfig { enabled: true, ..AyConfig::default() });
+    let state = disk_start_taskdos(&mut emu).unwrap();
+    let ay = get_ay_config(&emu);
+    assert_eq!((ay.enabled, ay.base_addr, state.hides_ay), (true, 0xFF60, false));
+}
+
+#[test]
+fn munch_plays_music_that_follows_the_game() {
+    const MAP: std::ops::Range<usize> = 0x120..0x120 + 22 * 32;
+    const FEAR: usize = 36;
+    const A2: u16 = 568;
+    const F_SHARP2: u16 = 676; // only when the spooks are afraid
+    let mut emu = boot();
+    let base = play(&mut emu, "MUNCH");
+    wait_until(&mut emu, 5, "tune", |emu| loudness(emu)[..2] == [13, 13]);
+    wait_until(&mut emu, 10, "start", |emu| !video_text(emu, "READY!"));
+    wait_until(&mut emu, 2, "music of the hunt", |emu| bass(emu) == A2);
+    // Big dots everywhere: the next one makes them afraid.
+    for cell in &mut emu.memory.ram[base + MAP.start..base + MAP.end] {
+        *cell = if *cell == 1 { 2 } else { *cell };
+    }
+    wait_until(&mut emu, 5, "music of the fear", |emu| bass(emu) == F_SHARP2);
+    for cell in &mut emu.memory.ram[base + MAP.start..base + MAP.end] {
+        *cell = if *cell == 2 { 1 } else { *cell };
+    }
+    emu.memory.ram[base + FEAR] = 0;
+    wait_until(&mut emu, 6, "music of the hunt again", |emu| bass(emu) == A2);
+
+    press(&mut emu, "Typed", "P");
+    for _ in 0..20 {
+        run_cycles(&mut emu, SECOND / 20);
+        assert_eq!(loudness(&emu), [0; 3], "pause");
+    }
+    press(&mut emu, "Typed", "P");
+    wait_until(&mut emu, 2, "music after the pause", |emu| loudness(emu) != [0; 3]);
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    assert_eq!(loudness(&emu), [0; 3]);
+    assert_eq!(get_ay_state(&emu).unwrap().registers[7], 0x3F);
+}
+
+#[test]
+fn m_turns_the_music_off_but_not_the_sounds() {
+    let mut emu = boot();
+    play(&mut emu, "BLOCKS");
+    wait_until(&mut emu, 2, "music", |emu| loudness(emu)[0] > 0);
+    press(&mut emu, "Typed", "M");
+    run_cycles(&mut emu, SECOND / 10);
+    for _ in 0..20 {
+        run_cycles(&mut emu, SECOND / 20);
+        assert_eq!(loudness(&emu), [0; 3]);
+    }
+    let code = "ArrowLeft";
+    machine_host_key_event(&mut emu, code, Some(code), true);
+    wait_until(&mut emu, 1, "sound", |emu| loudness(emu)[2] > 0);
+    machine_host_key_event(&mut emu, code, Some(code), false);
+    press(&mut emu, "Typed", "M");
+    wait_until(&mut emu, 2, "music again", |emu| loudness(emu)[0] > 0);
+}
+
+/// Without the chip, or if another program has it, a game runs silently.
+#[test]
+fn a_game_leaves_the_sound_chip_of_another_program_alone() {
+    const OWNER: usize = 0xD9E9;
+    let mut emu = boot();
+    emu.memory.ram[OWNER] = 99;
+    let registers = get_ay_state(&emu).unwrap().registers;
+    play(&mut emu, "MUNCH");
+    wait_for_video(&mut emu, "READY!");
+    wait_until(&mut emu, 10, "start", |emu| !video_text(emu, "READY!"));
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    assert_eq!(get_ay_state(&emu).unwrap().registers, registers);
+    assert_eq!(emu.memory.ram[OWNER], 99);
+
+    set_ay_config(&mut emu, AyConfig::default());
+    emu.memory.ram[OWNER] = 0;
+    play(&mut emu, "BLOCKS");
+    press(&mut emu, "End", "End");
+    wait_until(&mut emu, 5, "prompt", at_prompt);
+    assert_eq!(emu.memory.ram[OWNER], 0);
 }

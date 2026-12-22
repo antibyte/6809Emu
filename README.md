@@ -83,7 +83,7 @@ computed from the motor and head movements of the emulated drives, not recorded.
 - Dragon 32 (DragonDOS): `DIR 1`, `SAVE"NAME"`, `RUN"NAME"`. New disks are
   unformatted, `DSKINIT 1` formats them. Drives count from 1.
 - The controller occupies `$FF40-$FF5F`. An AY-3-8910 at `$FF40-$FF4F` is hidden
-  meanwhile; move it, for example to `$FF60`.
+  meanwhile; move it, for example to `$FF60`. TaskDOS does that by itself.
 
 **NitrOS-9 (OS-9)**
 
@@ -98,7 +98,8 @@ is 8080 code and does not run on a 6809.
 **File → Start TaskDOS** switches to the CoCo 2, inserts the built-in system disk
 in drive 0 and types `DOS`; loading takes about 5 seconds. If drives 1 and 2 are
 empty, they get the disks with the sources of all programs and of the games. It
-also plugs in the TMS9918A video chip. TaskDOS switches
+also plugs in the TMS9918A video chip and the AY-3-8910 sound chip, the latter at
+`$FF60` because the disk controller occupies its usual address. TaskDOS switches
 between up to 12 tasks 60 times a second. Each of its four screens has its own
 command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain one.
 
@@ -119,13 +120,15 @@ command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain on
   `CHECK 0` looks for errors in the file tables (`/F` frees lost space, `/R` reads
   every sector).
 - `MUNCH` (a maze full of dots and four spooks) and `BLOCKS` (falling blocks) are
-  games for the video chip. The screen panel shows its picture as soon as a game
-  switches it on. Arrows, Space, P for a pause, Q or BREAK to end. Esc shows the
-  next text screen; the game waits meanwhile.
+  games for the video chip with music and sounds in three voices on the AY-3-8910.
+  The screen panel shows the picture as soon as a game switches it on. Arrows,
+  Space, P for a pause, M for music off and on, Q or BREAK to end. Esc shows the
+  next text screen; the game waits meanwhile, unseen and silent.
 - `TYPE README.TXT` describes the system calls for your own programs; `HELLO.ASM`
   is a short example. To change a program, go to the source disk with `1:` and
   type, for example, `EDIT MC` and `ASM MC`. The sources of the games are on
-  drive 2, together with `VDP.ASM`, a small library for your own.
+  drive 2, together with `VDP.ASM` and `AY.ASM`, small libraries for picture and
+  music in your own.
 - The disks have the format of Disk BASIC, so `LOAD` and `SAVE` work with them.
   Changes stay in memory until you save the disk.
 
