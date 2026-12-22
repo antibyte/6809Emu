@@ -355,11 +355,29 @@ pub fn cassette_state(emu: &Emulator) -> Option<CassetteStateDto> {
     machine_container(emu)?.cassette_state()
 }
 
-/// Take (and clear) the CSAVE output as a .CAS image.
-pub fn cassette_take_recording(emu: &Emulator) -> Vec<u8> {
+/// The CSAVE output as a .CAS image.
+pub fn cassette_recording(emu: &Emulator) -> Vec<u8> {
     machine_container(emu)
-        .map(|c| c.cassette_take_recording())
+        .map(|c| c.cassette_recording())
         .unwrap_or_default()
+}
+
+/// The first `length` bytes of the recording are stored in a file.
+pub fn cassette_mark_saved(emu: &Emulator, length: usize) -> Option<CassetteStateDto> {
+    machine_container(emu)?.cassette_mark_saved(length)
+}
+
+/// Put the recording into the deck as the tape to play.
+pub fn cassette_use_recording(emu: &Emulator) -> Option<CassetteStateDto> {
+    machine_container(emu)?.cassette_use_recording()
+}
+
+/// The machine's state is stored in a session file: closing it now loses
+/// neither disk changes nor the tape recording.
+pub fn mark_session_saved(emu: &Emulator) {
+    if let Some(c) = machine_container(emu) {
+        c.mark_session_saved();
+    }
 }
 
 /// Take (and clear) the printer output (LLIST / PRINT #-2).

@@ -24,6 +24,8 @@ export interface CassetteState {
   motor: boolean;
   /** Bytes captured from CSAVE since the last take. */
   recorded_bytes: number;
+  /** Some of them are in no file yet. */
+  recording_unsaved: boolean;
 }
 
 /** Insert a .CAS tape image for CLOAD / CLOADM. */
@@ -43,9 +45,19 @@ export async function cassetteState(): Promise<CassetteState | null> {
   return invoke("machine_cassette_state");
 }
 
-/** Take (and clear) the bytes written by CSAVE, as a .CAS image. */
-export async function cassetteTakeRecording(): Promise<number[]> {
-  return invoke("machine_cassette_take_recording");
+/** The CSAVE recording as a .CAS image. */
+export async function cassetteRecording(): Promise<number[]> {
+  return invoke("machine_cassette_recording");
+}
+
+/** The first `length` bytes of the recording are stored in a file. */
+export async function cassetteMarkSaved(length: number): Promise<CassetteState> {
+  return invoke("machine_cassette_mark_saved", { length });
+}
+
+/** Put the recording into the deck as the tape to play. */
+export async function cassetteUseRecording(): Promise<CassetteState> {
+  return invoke("machine_cassette_use_recording");
 }
 
 /** Take (and clear) text sent to the printer (LLIST / PRINT #-2). */

@@ -3,7 +3,6 @@
   import { showToast } from "../toast";
   import { errorText, saveBytes } from "../saveFile";
   import {
-    confirmDiskLoss,
     disks,
     ejectDisk,
     exportDisk,
@@ -17,6 +16,7 @@
     type DriveState,
   } from "../disks";
   import type { MachineKind } from "../types";
+  import { confirmLoss } from "../unsaved";
   import Icon from "./Icon.svelte";
 
   let {
@@ -59,7 +59,7 @@
     const drive = pickFor;
     if (!file) return;
     await run("disks.insertFailed", async () => {
-      if (await confirmDiskLoss(drive)) return insertDisk(drive, file);
+      if (await confirmLoss({ disks: drive })) return insertDisk(drive, file);
     });
     if (input) input.value = ""; // allow picking the same file again
   }
@@ -76,7 +76,7 @@
 
   function eject(drive: number) {
     void run("disks.ejectFailed", async () => {
-      if (await confirmDiskLoss(drive)) return ejectDisk(drive);
+      if (await confirmLoss({ disks: drive })) return ejectDisk(drive);
     });
   }
 

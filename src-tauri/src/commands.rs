@@ -6,9 +6,10 @@ use m6809_core::{CpuState, CpuVariant, EmulatorSnapshot, LoadConfig, StepResult}
 use m6809_machine::{
     acia_send_input, apply_machine, ay_drain_audio, ay_set_port_input, board_drain_audio,
     cartridge_eject, cartridge_insert, cartridge_state, cassette_eject, cassette_insert,
-    cassette_rewind, cassette_state, cassette_take_recording, clear_acia_terminal, disk_eject,
+    cassette_rewind, cassette_state, cassette_mark_saved, cassette_recording, cassette_use_recording,
+    clear_acia_terminal, disk_eject,
     disk_export, disk_insert, disk_insert_blank, disk_mark_saved, disk_set_controller,
-    disk_start_os9, disk_state, disk_write_protect, DiskStateDto,
+    disk_start_os9, disk_state, disk_write_protect, mark_session_saved, DiskStateDto,
     printer_take_output, set_pia_control_line, CartridgeStateDto, CassetteStateDto,
     get_acia_config, get_acia_terminal, get_ay_config, get_ay_state, get_pia_config, get_pia_state,
     get_speech_config, get_speech_state, list_machines, machine_clear_keys, machine_host_key_event,
@@ -635,6 +636,7 @@ pub fn save_session_file(
     let json = serde_json::to_string_pretty(&session)
         .map_err(|e| format!("Failed to serialize session: {e}"))?;
     std::fs::write(&path, json).map_err(|e| format!("Failed to write {path}: {e}"))?;
+    mark_session_saved(&emu);
     Ok(())
 }
 
@@ -683,6 +685,7 @@ pub fn load_session_file(
         &session.emulator.machine_kind,
         &session.emulator.machine_state,
     );
+    mark_session_saved(&emu);
     let breakpoints = emu.get_breakpoints();
     let watchpoints = emu.get_watchpoints();
     let load_config = emu.memory.config.clone();
@@ -1075,9 +1078,27 @@ pub fn machine_cassette_state(
 }
 
 #[tauri::command]
-pub fn machine_cassette_take_recording(state: State<'_, Arc<AppState>>) -> Result<Vec<u8>, String> {
+pub fn machine_cassette_recording(state: State<'_, Arc<AppState>>) -> Result<Vec<u8>, String> {
     let emu = state.emulator.lock().map_err(|e| e.to_string())?;
-    Ok(cassette_take_recording(&emu))
+    Ok(cassette_recording(&emu))
+}
+
+/// The first `length` bytes of the recording are stored in a file.
+#[tauri::command]
+pub fn machine_cassette_mark_saved(
+    length: usize,
+    state: State<'_, Arc<AppState>>,
+) -> Result<CassetteStateDto, String> {
+    let emu = state.emulator.lock().map_err(|e| e.to_string())?;
+    cassette_mark_saved(&emu, length).ok_or_else(|| NO_BOARD.to_string())
+}
+
+#[tauri::command]
+pub fn machine_cassette_use_recording(
+    state: State<'_, Arc<AppState>>,
+) -> Result<CassetteStateDto, String> {
+    let emu = state.emulator.lock().map_err(|e| e.to_string())?;
+    cassette_use_recording(&emu).ok_or_else(|| NO_BOARD.to_string())
 }
 
 #[tauri::command]

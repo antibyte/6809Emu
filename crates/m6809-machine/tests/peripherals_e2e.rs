@@ -335,9 +335,12 @@ fn csave_cload_round_trip(kind: MachineKind) {
     let mut emu = boot(kind);
     run_command(&mut emu, "10 A=1234", 500_000);
     run_command(&mut emu, "20 PRINT A*2", 500_000);
-    let _ = cassette_take_recording(&emu);
     run_command(&mut emu, "CSAVE \"RT\"", 30_000_000);
-    let rec = cassette_take_recording(&emu);
+    let state = cassette_state(&emu).unwrap();
+    assert!(state.recording_unsaved);
+    let rec = cassette_recording(&emu);
+    assert_eq!(rec.len(), state.recorded_bytes);
+    assert!(!cassette_mark_saved(&emu, rec.len()).unwrap().recording_unsaved);
     println!("{kind:?}: recorded {} bytes", rec.len());
     assert!(rec.len() > 256 + 30, "recorded {}", rec.len());
     run_command(&mut emu, "NEW", 500_000);

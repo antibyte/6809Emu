@@ -64,6 +64,7 @@
           {/each}
         </ul>
       {/if}
+      {#if request.hint}<p class="hint">{request.hint}</p>{/if}
       <div class="actions">
         <button bind:this={cancelButton} onclick={() => request.answer(false)}>{request.cancel}</button>
         <button class="danger" onclick={() => request.answer(true)}>{request.confirm}</button>
@@ -108,6 +109,11 @@
     font-size: 12.5px;
     line-height: 1.5;
     color: var(--text-dim);
+  }
+
+  .hint {
+    font-size: 11.5px;
+    color: var(--text-faint);
   }
 
   ul {

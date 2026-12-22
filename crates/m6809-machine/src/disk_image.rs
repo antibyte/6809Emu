@@ -377,6 +377,8 @@ pub struct DiskImage {
     /// Number of changes, and that number when the disk was last saved.
     changes: u64,
     saved: u64,
+    /// That number when the disk was last stored in a session file.
+    in_session: u64,
 }
 
 /// Session format: the exported image file.
@@ -452,6 +454,7 @@ impl DiskImage {
             write_protected: false,
             changes: 0,
             saved: 0,
+            in_session: 0,
         }
     }
 
@@ -472,6 +475,11 @@ impl DiskImage {
         self.changes != self.saved
     }
 
+    /// Modified, and the changes are in no session file either.
+    pub fn unsaved(&self) -> bool {
+        self.modified() && self.changes != self.in_session
+    }
+
     /// Version of the contents, for [`DiskImage::mark_saved`].
     pub fn revision(&self) -> u64 {
         self.changes
@@ -481,6 +489,12 @@ impl DiskImage {
     /// the disk marked as modified.
     pub fn mark_saved(&mut self, revision: u64) {
         self.saved = revision;
+    }
+
+    /// The disk is stored in a session file. The image file it came from is
+    /// still the old one, so it stays marked as modified.
+    pub fn mark_session_saved(&mut self) {
+        self.in_session = self.changes;
     }
 
     /// Sectors on all tracks.
@@ -579,6 +593,7 @@ impl DiskImage {
             write_protected: false,
             changes: 0,
             saved: 0,
+            in_session: 0,
         }
     }
 
@@ -747,6 +762,7 @@ impl DiskImage {
             write_protected: file[0] == 0xFF,
             changes: 0,
             saved: 0,
+            in_session: 0,
         }))
     }
 
@@ -1061,6 +1077,19 @@ mod tests {
         assert!(disk.modified());
         disk.mark_saved(disk.revision());
         assert!(!disk.modified());
+    }
+
+    #[test]
+    fn a_disk_in_a_session_file_is_modified_but_not_unsaved() {
+        let mut disk = DiskImage::blank_formatted("m".into());
+        disk.write_sector(0, 0, 0, vec![1; 256], false);
+        assert!(disk.modified() && disk.unsaved());
+        disk.mark_session_saved();
+        assert!(disk.modified() && !disk.unsaved());
+        disk.write_sector(0, 0, 1, vec![2; 256], false);
+        assert!(disk.unsaved());
+        disk.mark_saved(disk.revision());
+        assert!(!disk.unsaved());
     }
 
     #[test]

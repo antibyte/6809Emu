@@ -12,9 +12,11 @@
     cartridgeState,
     cassetteEject,
     cassetteInsert,
+    cassetteMarkSaved,
     cassetteRewind,
     cassetteState,
-    cassetteTakeRecording,
+    cassetteRecording,
+    cassetteUseRecording,
     printerTakeOutput,
     setJoystick,
     type CartridgeState,
@@ -54,7 +56,6 @@
   let printerText = $state("");
   let autostart = $state(true);
   let busy = $state(false);
-  let lastRecording: Bytes | null = null;
 
   let tapeInput: HTMLInputElement | undefined = $state();
   let cartInput: HTMLInputElement | undefined = $state();
@@ -205,29 +206,23 @@
     });
   }
 
-  /** Take the CSAVE recording (or reuse the last one taken). */
-  async function takeRecording(): Promise<Bytes | null> {
-    const bytes = new Uint8Array(await cassetteTakeRecording());
-    if (bytes.length > 0) lastRecording = bytes;
-    if (!lastRecording || lastRecording.length === 0) {
-      showToast($t("peripherals.nothingRecorded"), "warning");
-      return null;
-    }
-    return lastRecording;
-  }
-
   function saveRecording() {
     run(async () => {
-      const bytes = await takeRecording();
-      if (bytes) await saveBytes("recording.cas", bytes, "Cassette", ["cas"]);
-      cassette = await cassetteState();
+      const bytes = new Uint8Array(await cassetteRecording());
+      if (bytes.length === 0) {
+        showToast($t("peripherals.nothingRecorded"), "warning");
+      } else if (await saveBytes("recording.cas", bytes, "Cassette", ["cas"])) {
+        cassette = await cassetteMarkSaved(bytes.length);
+      }
     });
   }
 
   function useRecordingAsTape() {
     run(async () => {
-      const bytes = await takeRecording();
-      if (bytes) cassette = await cassetteInsert("recording.cas", Array.from(bytes));
+      cassette = await cassetteUseRecording();
+      if (cassette.recorded_bytes === 0) {
+        showToast($t("peripherals.nothingRecorded"), "warning");
+      }
     });
   }
 
@@ -394,7 +389,7 @@
         />
         <div class="rec-line">
           <span class="rec-label">{$t("peripherals.recording")}</span>
-          <span class="mono rec-count" class:on={(cassette?.recorded_bytes ?? 0) > 0}>
+          <span class="mono rec-count" class:on={cassette?.recording_unsaved}>
             {cassette?.recorded_bytes ?? 0} {$t("peripherals.bytes")}
           </span>
         </div>

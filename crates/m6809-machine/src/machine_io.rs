@@ -294,8 +294,20 @@ impl MachineContainer {
         self.with_peripherals(|p| p.cassette_state())
     }
 
-    pub fn cassette_take_recording(&self) -> Vec<u8> {
-        self.with_peripherals(|p| p.cassette_take_recording())
+    pub fn cassette_mark_saved(&self, length: usize) -> Option<CassetteStateDto> {
+        self.with_peripherals(|p| p.cassette_mark_saved(length))
+    }
+
+    pub fn cassette_use_recording(&self) -> Option<CassetteStateDto> {
+        self.with_peripherals(|p| p.cassette_use_recording())
+    }
+
+    pub fn mark_session_saved(&self) {
+        self.with_peripherals(|p| p.mark_session_saved());
+    }
+
+    pub fn cassette_recording(&self) -> Vec<u8> {
+        self.with_peripherals(|p| p.cassette_recording())
             .unwrap_or_default()
     }
 

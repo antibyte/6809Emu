@@ -65,8 +65,8 @@ The **Peripherals** panel has four drives. Inserting an image plugs the disk
 controller into the cartridge slot and restarts the machine, so a ROM cartridge
 and the controller exclude each other. Images may be `.dsk`/`.jvc`/`.os9`
 (plain sectors), `.vdk` or `.dmk`. Writes go to the copy in memory; the image
-file itself changes only when you save the disk; the app asks before closing or
-swapping loses unsaved changes. Sessions contain the disks.
+file itself changes only when you save the disk. Sessions contain the disks. The
+app asks before unsaved disks, tape recordings or source text get lost.
 
 - CoCo 2 (Disk BASIC): `DIR`, `SAVE"NAME"`, `LOAD"NAME"`, `DSKINI0`, `DOS`.
   New disks come formatted. Drives count from 0.

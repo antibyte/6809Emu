@@ -60,6 +60,8 @@ pub struct DriveStateDto {
     pub write_protected: bool,
     /// Written to since it was inserted or last saved.
     pub modified: bool,
+    /// Modified, and the changes are in no session file either.
+    pub unsaved: bool,
     /// Head position.
     pub cylinder: usize,
     /// Selected with the motor running.
@@ -312,6 +314,12 @@ impl DiskController {
         }
     }
 
+    pub fn mark_session_saved(&mut self) {
+        for disk in self.drives.iter_mut().filter_map(|d| d.disk.as_mut()) {
+            disk.mark_session_saved();
+        }
+    }
+
     pub fn disk(&self, drive: usize) -> Option<&DiskImage> {
         self.drives.get(drive)?.disk.as_ref()
     }
@@ -344,6 +352,7 @@ impl DiskController {
                         sectors: disk.sector_count(),
                         write_protected: disk.write_protected,
                         modified: disk.modified(),
+                        unsaved: disk.unsaved(),
                         ..base
                     },
                 }

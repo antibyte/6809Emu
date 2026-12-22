@@ -28,7 +28,8 @@
   import { t, locale, toggleLocale } from "./lib/i18n";
   import { theme, cycleTheme } from "./lib/theme";
   import { showToast } from "./lib/toast";
-  import { confirmDiskLoss, disks, guardWindowClose, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
+  import { disks, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
+  import { confirmLoss, guardWindowClose } from "./lib/unsaved";
   import { registerShortcuts } from "./lib/shortcuts";
   import {
     checkForUpdates,
@@ -65,11 +66,15 @@
   // populated after each successful assemble. Lets the user set breakpoints
   // directly in the source editor.
   let sourceLineMap = $state(new Map<number, number>());
-  let asmSource = $state(`        ORG $0100
+  const STARTUP_SOURCE = `        ORG $0100
 start   LDA  #$42
         NOP
         BRA  start
-        END`);
+        END`;
+  let asmSource = $state(STARTUP_SOURCE);
+  // The text as it was loaded or last saved with a session.
+  let savedSource = STARTUP_SOURCE;
+  const sourceUnsaved = () => asmSource !== savedSource && asmSource.trim() !== "";
   let asmErrors = $state<{ line: number; message: string }[]>([]);
   // Editing the source invalidates the line->address mapping; clear it so stale
   // addresses can't be toggled until the next successful assemble repopulates it.
@@ -690,7 +695,8 @@ start   LDA  #$42
 
   /** CoCo 2 with the built-in NitrOS-9 disks, from any machine, in one go. */
   async function handleStartOs9() {
-    if (!(await confirmDiskLoss())) return;
+    const recording = machineState.kind !== "coco2";
+    if (!(await confirmLoss({ disks: "all", recording }))) return;
     if (machineState.kind !== "coco2" && !(await handleMachineChange("coco2", true))) return;
     try {
       await startOs9();
@@ -1066,8 +1072,11 @@ start   LDA  #$42
       : ["aciaecho", "aymusic", "speechhello"].includes(exampleId ?? "")
         ? "bare"
         : null;
-    if (machine && machine !== machineState.kind && !(await confirmDiskLoss())) return;
+    const switches = machine !== null && machine !== machineState.kind;
+    const discards = { disks: switches ? ("all" as const) : undefined, recording: switches, source: sourceUnsaved() };
+    if (!(await confirmLoss(discards))) return;
     asmSource = source;
+    savedSource = source;
     const needsAcia = exampleId === "aciaecho";
     const needsCoco =
       exampleId === "coco2" ||
@@ -1212,19 +1221,25 @@ start   LDA  #$42
   async function handleSaveSession() {
     await withBusy(async () => {
       try {
+        const source = asmSource;
         const ok = await api.saveSessionDialog(
-          asmSource,
+          source,
           translate("dialog.sessionSaveTitle")
         );
-        if (ok) showToast(translate("toast.sessionSaved"), "success");
+        if (!ok) return;
+        savedSource = source;
+        showToast(translate("toast.sessionSaved"), "success");
       } catch {
         showToast(translate("toast.sessionError"), "error");
       }
     });
   }
 
+  /** Everything the user may have to save, for closing and session loading. */
+  const allWork = () => ({ disks: "all" as const, recording: true, source: sourceUnsaved() });
+
   async function handleLoadSession() {
-    if (!(await confirmDiskLoss())) return;
+    if (!(await confirmLoss(allWork()))) return;
     await withBusy(async () => {
       try {
         await api.pauseEmulator();
@@ -1242,6 +1257,7 @@ start   LDA  #$42
         }
         if (result.asm_source) {
           asmSource = result.asm_source;
+          savedSource = result.asm_source;
           const asm = await api.assembleSource(result.asm_source, loadAddr, false);
           if (asm.errors.length === 0) {
             sourceLineMap = new Map(
@@ -1368,11 +1384,11 @@ start   LDA  #$42
     });
   }
 
-  /** `confirmed`: the user already agreed to lose unsaved disk changes.
+  /** `confirmed`: the user already agreed to lose unsaved disks and recordings.
    *  True if the machine was changed. */
   async function handleMachineChange(kind: MachineKind, confirmed = false): Promise<boolean> {
     if (machineChanging || machineState.kind === kind) return false;
-    if (!confirmed && !(await confirmDiskLoss())) return false;
+    if (!confirmed && !(await confirmLoss({ disks: "all", recording: true }))) return false;
     let changed = false;
     machineChanging = true;
     await withBusy(async () => {
@@ -1458,7 +1474,7 @@ start   LDA  #$42
   async function handleInstallUpdate() {
     if (!updateOffer || updateInstalling) return;
     // Installing ends the app.
-    if (!(await confirmDiskLoss())) return;
+    if (!(await confirmLoss(allWork()))) return;
     updateInstalling = true;
     updateProgress = null;
     try {
@@ -1701,7 +1717,7 @@ start   LDA  #$42
     let unlistenTick: (() => void) | undefined;
     let unlistenStopped: (() => void) | undefined;
     let unlistenClose: (() => void) | undefined;
-    guardWindowClose()
+    guardWindowClose(allWork)
       .then((unlisten) => (unlistenClose = unlisten))
       .catch((e) => console.error("Close guard failed:", e));
 

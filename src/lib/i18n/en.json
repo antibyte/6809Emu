@@ -403,12 +403,15 @@
   "disks.ejectFailed": "Could not eject the disk",
   "disks.protectFailed": "Could not change the write protection",
   "disks.controllerFailed": "Could not plug the controller in or out",
-  "disks.unsavedTitle": "Discard changes?",
-  "disks.unsavedText": "These disks were written to and have not been saved:",
-  "disks.discard": "Discard",
-  "disks.keep": "Cancel",
   "disks.startOs9": "Start NitrOS-9",
   "disks.startOs9Hint": "Restarts the CoCo 2 and loads OS-9 from the built-in disks",
   "disks.os9Started": "NitrOS-9 takes about 20 seconds to load. Then enter date and time or press Enter.",
-  "disks.os9Failed": "Could not start NitrOS-9"
+  "disks.os9Failed": "Could not start NitrOS-9",
+  "unsaved.title": "Discard changes?",
+  "unsaved.text": "This has not been saved and will be lost:",
+  "unsaved.recording": "Tape recording",
+  "unsaved.source": "Source text in the assembler",
+  "unsaved.hint": "“File → Save session” keeps source, disks and recording together.",
+  "unsaved.discard": "Discard",
+  "unsaved.keep": "Cancel"
 }

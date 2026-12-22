@@ -6,6 +6,7 @@ export interface ConfirmRequest {
   message: string;
   /** What is affected, one entry per line. */
   items?: string[];
+  hint?: string;
   confirm: string;
   cancel: string;
 }

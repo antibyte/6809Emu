@@ -91,7 +91,10 @@ fn coco_disk_basic_saves_and_loads_a_program() {
     assert_eq!(lines(&emu)[0], "DISK EXTENDED COLOR BASIC 1.1");
     program_line(&mut emu, "10 PRINT\"HALLO\"");
     basic(&mut emu, "SAVE\"TEST\"", 20);
-    assert!(drive0(&emu).modified);
+    assert!(drive0(&emu).modified && drive0(&emu).unsaved);
+    // In a session file the changes are safe; the image file is still old.
+    mark_session_saved(&emu);
+    assert!(drive0(&emu).modified && !drive0(&emu).unsaved);
     basic(&mut emu, "DIR", 10);
     assert!(screen(&emu).contains("TEST     BAS  0 B 1"), "{}", screen(&emu));
 

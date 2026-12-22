@@ -237,9 +237,15 @@ fn build_program(image: &[u8]) -> Vec<TapeItem> {
 /// CSAVE decoder: DAC waveform → bits → `.CAS` bytes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Recorder {
-    /// Recorded `.CAS` image since the last take.
+    /// Recorded `.CAS` image.
     #[serde(default, with = "hex_bytes")]
     out: Vec<u8>,
+    /// How much of it is stored in a file.
+    #[serde(default)]
+    saved: usize,
+    /// Saved or put into the deck: the next byte starts a new recording.
+    #[serde(default)]
+    finished: bool,
     /// DAC currently above the mid level (hysteresis state).
     #[serde(default)]
     above: bool,
@@ -279,6 +285,8 @@ impl Default for Recorder {
     fn default() -> Self {
         Self {
             out: Vec::new(),
+            saved: 0,
+            finished: false,
             above: false,
             have_edge: false,
             since_edge: 0.0,
@@ -379,6 +387,11 @@ impl Recorder {
 
     /// Append a byte to the recording (bounded).
     fn emit(&mut self, byte: u8) {
+        if self.finished {
+            self.out.clear();
+            self.saved = 0;
+            self.finished = false;
+        }
         if self.out.len() < MAX_TAPE_BYTES {
             self.out.push(byte);
         }
@@ -408,7 +421,7 @@ impl Recorder {
             let cell = self.since_edge;
             self.on_cell(cell);
         }
-        if !self.synced && self.hunt_bits >= 8 && !self.out.is_empty() {
+        if !self.synced && self.hunt_bits >= 8 && !self.out.is_empty() && !self.finished {
             for _ in 0..self.hunt_bits / 8 {
                 self.emit(LEADER);
             }
@@ -508,8 +521,35 @@ impl Cassette {
         self.recorder.out.len()
     }
 
-    pub fn take_recording(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.recorder.out)
+    /// The recording holds something that is in no file yet.
+    pub fn recording_unsaved(&self) -> bool {
+        self.recorder.out.len() > self.recorder.saved
+    }
+
+    /// The recording. It stays until the next one starts, which happens once
+    /// this one is saved or used as a tape.
+    pub fn recording(&self) -> Vec<u8> {
+        self.recorder.out.clone()
+    }
+
+    /// The first `length` bytes of the recording are stored in a file. If more
+    /// came in meanwhile, the recording goes on.
+    pub fn mark_recording_saved(&mut self, length: usize) {
+        self.recorder.saved = length.min(self.recorder.out.len());
+        self.recorder.finished = !self.recording_unsaved();
+    }
+
+    /// The whole deck is stored in a session file; the recording goes on.
+    pub fn mark_session_saved(&mut self) {
+        self.recorder.saved = self.recorder.out.len();
+    }
+
+    /// Put the recording into the deck.
+    pub fn use_recording(&mut self) {
+        if !self.recorder.out.is_empty() {
+            self.insert("recording.cas".into(), self.recording());
+            self.recorder.finished = true;
+        }
     }
 
     /// Hardware reset: the relay opens.
@@ -975,8 +1015,7 @@ pub(crate) mod tests {
         feed(&mut cas, &rom_waveform(&data_stream), CLOCK);
         cas.tick(20, CLOCK, false, 32);
 
-        let rec = cas.take_recording();
-        assert_eq!(cas.recorded_bytes(), 0, "take clears the recording");
+        let rec = cas.recording();
         // Every block is there, in order, byte-exact.
         let mut from = 0;
         let mut found = Vec::new();
@@ -1010,8 +1049,8 @@ pub(crate) mod tests {
         slow.tick(10, CLOCK * 2, true, 32);
         feed(&mut slow, &doubled, CLOCK * 2);
         slow.tick(20, CLOCK * 2, false, 32);
-        assert_eq!(blocks_of(&slow.take_recording()).len(), 1);
-        let rec = cas.take_recording();
+        assert_eq!(blocks_of(&slow.recording()).len(), 1);
+        let rec = cas.recording();
         // type, length, data, checksum (1 + 4 + 1 + 2 + 3 + 250 = 261 → $05)
         assert_eq!(blocks_of(&rec), vec![vec![0x01, 4, 1, 2, 3, 250, 0x05]]);
     }
@@ -1026,7 +1065,77 @@ pub(crate) mod tests {
         cas.tick(10, CLOCK, true, 32);
         feed(&mut cas, &rom_waveform(&block(0x01, &[7])), CLOCK);
         cas.tick(20, CLOCK, false, 32);
-        assert_eq!(blocks_of(&cas.take_recording()), vec![vec![0x01, 1, 7, 9]]);
+        assert_eq!(blocks_of(&cas.recording()), vec![vec![0x01, 1, 7, 9]]);
+    }
+
+    /// Record one block with `value` as its data.
+    fn record(cas: &mut Cassette, value: u8) {
+        let stream = [&vec![LEADER; 16][..], &block(0x01, &[value])[..], &[LEADER]].concat();
+        cas.tick(10, CLOCK, true, 32);
+        feed(cas, &rom_waveform(&stream), CLOCK);
+        cas.tick(20, CLOCK, false, 32);
+    }
+
+    fn recorded_values(cas: &Cassette) -> Vec<u8> {
+        blocks_of(&cas.recording()).iter().map(|b| b[2]).collect()
+    }
+
+    #[test]
+    fn a_recording_stays_until_it_is_saved_and_the_next_one_starts() {
+        let mut cas = Cassette::default();
+        assert!(!cas.recording_unsaved());
+        record(&mut cas, 1);
+        // Reading it (save dialog cancelled) loses nothing, more is appended.
+        let first = cas.recording();
+        assert!(cas.recording_unsaved());
+        record(&mut cas, 2);
+        assert_eq!(recorded_values(&cas), [1, 2]);
+
+        // Only the first part reached the file: the rest is still unsaved.
+        cas.mark_recording_saved(first.len());
+        assert!(cas.recording_unsaved());
+        record(&mut cas, 3);
+        assert_eq!(recorded_values(&cas), [1, 2, 3]);
+
+        // All saved: it stays available, also across a motor cycle without
+        // data, and the next CSAVE starts a new recording.
+        cas.mark_recording_saved(cas.recorded_bytes());
+        assert!(!cas.recording_unsaved());
+        cas.tick(10, CLOCK, true, 32);
+        feed(&mut cas, &rom_waveform(&[LEADER; 4]), CLOCK);
+        cas.tick(20, CLOCK, false, 32);
+        assert_eq!(recorded_values(&cas), [1, 2, 3]);
+        record(&mut cas, 4);
+        assert_eq!(recorded_values(&cas), [4]);
+        assert!(cas.recording_unsaved());
+    }
+
+    #[test]
+    fn a_recording_used_as_tape_is_still_unsaved() {
+        let mut cas = Cassette::default();
+        cas.use_recording();
+        assert!(!cas.loaded(), "nothing recorded");
+        record(&mut cas, 1);
+        cas.use_recording();
+        assert!(cas.loaded() && cas.recording_unsaved());
+        assert_eq!(cas.length(), cas.recorded_bytes());
+        // CLOAD must find the newest program, so the next CSAVE starts over.
+        record(&mut cas, 2);
+        assert_eq!(recorded_values(&cas), [2]);
+    }
+
+    #[test]
+    fn a_session_file_keeps_the_recording_safe() {
+        let mut cas = Cassette::default();
+        record(&mut cas, 1);
+        cas.mark_session_saved();
+        assert!(!cas.recording_unsaved());
+        let json = serde_json::to_string(&cas).unwrap();
+        let mut cas: Cassette = serde_json::from_str(&json).unwrap();
+        assert!(!cas.recording_unsaved());
+        record(&mut cas, 2);
+        assert!(cas.recording_unsaved());
+        assert_eq!(recorded_values(&cas), [1, 2]);
     }
 
     #[test]
@@ -1036,7 +1145,7 @@ pub(crate) mod tests {
         cas.tick(10, CLOCK, true, 32);
         feed(&mut cas, &rom_waveform(&original), CLOCK);
         cas.tick(20, CLOCK, false, 32);
-        let rec = cas.take_recording();
+        let rec = cas.recording();
         assert_eq!(blocks_of(&rec), blocks_of(&original));
         assert_eq!(blocks_of(&rec).len(), 3);
 

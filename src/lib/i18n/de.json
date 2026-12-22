@@ -403,12 +403,15 @@
   "disks.ejectFailed": "Diskette konnte nicht ausgeworfen werden",
   "disks.protectFailed": "Schreibschutz konnte nicht geändert werden",
   "disks.controllerFailed": "Der Controller konnte nicht umgesteckt werden",
-  "disks.unsavedTitle": "Änderungen verwerfen?",
-  "disks.unsavedText": "Diese Disketten wurden beschrieben und noch nicht gespeichert:",
-  "disks.discard": "Verwerfen",
-  "disks.keep": "Abbrechen",
   "disks.startOs9": "NitrOS-9 starten",
   "disks.startOs9Hint": "Startet den CoCo 2 neu und lädt OS-9 von den mitgelieferten Disketten",
   "disks.os9Started": "NitrOS-9 lädt etwa 20 Sekunden. Danach Datum und Uhrzeit eingeben oder Enter drücken.",
-  "disks.os9Failed": "NitrOS-9 konnte nicht gestartet werden"
+  "disks.os9Failed": "NitrOS-9 konnte nicht gestartet werden",
+  "unsaved.title": "Änderungen verwerfen?",
+  "unsaved.text": "Das ist noch nicht gespeichert und geht verloren:",
+  "unsaved.recording": "Kassettenaufnahme",
+  "unsaved.source": "Quelltext im Assembler",
+  "unsaved.hint": "„Datei → Session speichern“ sichert Quelltext, Disketten und Aufnahme zusammen.",
+  "unsaved.discard": "Verwerfen",
+  "unsaved.keep": "Abbrechen"
 }

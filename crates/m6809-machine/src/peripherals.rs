@@ -115,8 +115,10 @@ pub struct CassetteStateDto {
     pub length: usize,
     /// Cassette relay (PIA1 CA2).
     pub motor: bool,
-    /// Bytes captured from CSAVE since the last take.
+    /// Bytes captured from CSAVE.
     pub recorded_bytes: usize,
+    /// Some of them are in no file yet.
+    pub recording_unsaved: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,12 +347,31 @@ impl Peripherals {
             length: self.cassette.length(),
             motor: self.cassette.motor(),
             recorded_bytes: self.cassette.recorded_bytes(),
+            recording_unsaved: self.cassette.recording_unsaved(),
         }
     }
 
-    /// Take (and clear) the CSAVE output as a .CAS image.
-    pub fn cassette_take_recording(&mut self) -> Vec<u8> {
-        self.cassette.take_recording()
+    /// The CSAVE output as a .CAS image.
+    pub fn cassette_recording(&self) -> Vec<u8> {
+        self.cassette.recording()
+    }
+
+    pub fn cassette_mark_saved(&mut self, length: usize) -> CassetteStateDto {
+        self.cassette.mark_recording_saved(length);
+        self.cassette_state()
+    }
+
+    pub fn cassette_use_recording(&mut self) -> CassetteStateDto {
+        self.cassette.use_recording();
+        self.cassette_state()
+    }
+
+    /// Everything here is stored in a session file.
+    pub fn mark_session_saved(&mut self) {
+        self.cassette.mark_session_saved();
+        if let Some(disk) = &mut self.disk {
+            disk.mark_session_saved();
+        }
     }
 
     /// Take (and clear) the text sent to the printer.
