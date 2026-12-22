@@ -28,7 +28,7 @@
   import { t, locale, toggleLocale } from "./lib/i18n";
   import { theme, cycleTheme } from "./lib/theme";
   import { showToast } from "./lib/toast";
-  import { disks, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
+  import { disks, refreshDisks, setDiskController, startDiskSystem, type DiskSystem } from "./lib/disks";
   import { confirmLoss, guardWindowClose } from "./lib/unsaved";
   import { registerShortcuts } from "./lib/shortcuts";
   import {
@@ -693,22 +693,24 @@ start   LDA  #$42
     });
   }
 
-  /** CoCo 2 with the built-in NitrOS-9 disks, from any machine, in one go. */
-  async function handleStartOs9() {
-    const recording = machineState.kind !== "coco2";
-    if (!(await confirmLoss({ disks: "all", recording }))) return;
-    if (machineState.kind !== "coco2" && !(await handleMachineChange("coco2", true))) return;
+  /** CoCo 2 with the built-in disks of an operating system, from any machine, in one go. */
+  async function handleStartDiskSystem(system: DiskSystem) {
+    const otherMachine = machineState.kind !== "coco2";
+    // TaskDOS replaces drive 0 only; its second disk goes into drive 1 if that is empty.
+    const drives = otherMachine || system === "os9" ? "all" : 0;
+    if (!(await confirmLoss({ disks: drives, recording: otherMachine }))) return;
+    if (otherMachine && !(await handleMachineChange("coco2", true))) return;
     try {
-      await startOs9();
+      await startDiskSystem(system);
     } catch {
-      showToast(translate("disks.os9Failed"), "error");
+      showToast(translate(`disks.${system}Failed`), "error");
       return;
     }
     setPanel("video", true);
     if (compactLayout) activeMainTab = "video";
     await refresh();
     await handleRun();
-    showToast(translate("disks.os9Started"), "info", 8000);
+    showToast(translate(`disks.${system}Started`), "info", 8000);
     await tick();
     document.querySelector<HTMLElement>(".crt-body")?.focus();
   }
@@ -1838,7 +1840,7 @@ start   LDA  #$42
     onMachineChange={(kind) => void handleMachineChange(kind)}
     diskController={$disks?.controller ?? null}
     onDiskControllerToggle={(on) => void handleDiskController(on)}
-    onStartOs9={() => void handleStartOs9()}
+    onStartDiskSystem={(system) => void handleStartDiskSystem(system)}
     {machineChanging}
     {loadAddr}
     {resetPc}
@@ -1986,7 +1988,7 @@ start   LDA  #$42
                   kind={machineState.kind}
                   onMachineReset={handlePeripheralReset}
                   onDiskRestart={() => void refresh()}
-                  onStartOs9={() => void handleStartOs9()}
+                  onStartDiskSystem={(system) => void handleStartDiskSystem(system)}
                   onClose={() => handlePanelClose("peripherals")}
                 />
               {/if}
@@ -2126,7 +2128,7 @@ start   LDA  #$42
               kind={machineState.kind}
               onMachineReset={handlePeripheralReset}
               onDiskRestart={() => void refresh()}
-              onStartOs9={() => void handleStartOs9()}
+              onStartDiskSystem={(system) => void handleStartDiskSystem(system)}
               onClose={() => handlePanelClose("peripherals")}
             />
           </section>

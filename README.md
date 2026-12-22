@@ -29,11 +29,15 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
   WD2797 of the Dragon, working on real track data; reads and writes `.dsk`,
   `.vdk` and `.dmk` images
 - NitrOS-9 Level 1 (OS-9) boots on the CoCo 2 with one click
+- TaskDOS, a small multitasking DOS made for this emulator: four screens, a file
+  manager with two windows, editor, assembler and disassembler, all in 6809
+  assembly
 - MC6850 ACIA (divide/word select, overrun, TDR + shift register) and
   AY-3-8910 PSG (all envelope shapes, measured volume curve)
 - Register viewer with editable values and condition flags
 - Disassembler synchronized to PC
-- Motorola-syntax assembler with HD6309 mnemonics
+- Motorola-syntax assembler (`ORG EQU SET FCB FCC FDB RMB END`) with HD6309
+  mnemonics
 - Memory hex viewer with inline editing and watchpoints (debugger reads never
   disturb I/O devices)
 - Breakpoints, execution trace, session save/load
@@ -83,6 +87,40 @@ disks in drives 0 and 1 and types `DOS`. Loading takes about 20 seconds at 1×
 speed. Enter date and time as `2026/12/22 12:00:00` or just press Enter, then
 try `dir`, `dir /d1` or `free`. OS-9 is the operating system to use here: CP/M
 is 8080 code and does not run on a 6809.
+
+**TaskDOS**
+
+**File → Start TaskDOS** switches to the CoCo 2, inserts the built-in system disk
+in drive 0 and types `DOS`; loading takes about 5 seconds. If drive 1 is empty, it
+gets the disk with the sources of all programs. TaskDOS switches
+between up to 12 tasks 60 times a second. Each of its four screens has its own
+command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain one.
+
+- `HELP` lists the built-in commands: `DIR TYPE COPY DEL REN ECHO PS KILL MEM TIME
+  CLS DO BYE`. `PROGRAM &` runs in the background, `COMMAND >FILE` writes to a
+  file, `>>FILE` adds to it, BREAK (End) stops a program. `DO NAME` runs the
+  commands in `NAME.BAT`; `AUTO.BAT` on drive 0 runs at the start. Programs are
+  found on the current drive and on drive 0.
+- `MC` shows the files of two drives side by side, like Midnight Commander. The
+  arrows move, Enter runs or shows a file, Space marks it. The digits stand for the
+  function keys: 1 help, 2 drive, 3 view (text or hex), 4 edit, 5 copy, 6 move or
+  rename, 7 assemble, 8 delete, 9 sort, 0 end. Letters start a command line.
+- `EDIT NAME` edits a text (Esc+`/` shows its keys, Shift+Backspace erases),
+  `ASM NAME` makes `NAME.CMD` from `NAME.ASM`, `DASM NAME` turns a program back into
+  source text that assembles to the same bytes, `DUMP` shows files or memory in
+  hex, `FIND TEXT` shows all lines with a text, `CLOCK &` shows the time.
+- `FORMAT 1 /S` makes another system disk, `BACKUP 0 1` copies a whole disk,
+  `CHECK 0` looks for errors in the file tables (`/F` frees lost space, `/R` reads
+  every sector).
+- `TYPE README.TXT` describes the system calls for your own programs; `HELLO.ASM`
+  is a short example. To change a program, go to the source disk with `1:` and
+  type, for example, `EDIT MC` and `ASM MC`.
+- The disks have the format of Disk BASIC, so `LOAD` and `SAVE` work with them.
+  Changes stay in memory until you save the disk.
+
+While a sector is read or written, the other tasks wait (up to a fifth of a
+second), and there is no memory protection between tasks. The sources are in
+`crates/m6809-machine/taskdos/`; the disks are made from them at first use.
 
 **Serial console (ACIA terminal)**
 

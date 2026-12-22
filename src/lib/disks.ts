@@ -75,8 +75,11 @@ export const exportDisk = (drive: number) => invoke<DiskFile>("machine_disk_expo
 export const markDiskSaved = (drive: number, revision: number) =>
   change("machine_disk_mark_saved", { drive, revision });
 
-/** Restart the CoCo 2 with the built-in NitrOS-9 disks and boot them. */
-export const startOs9 = () => change("machine_start_os9");
+/** Disk operating systems that come with the emulator. */
+export type DiskSystem = "os9" | "taskdos";
+
+/** Restart the CoCo 2 with the built-in disks of `system` and boot them. */
+export const startDiskSystem = (system: DiskSystem) => change(`machine_start_${system}`);
 
 function toBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

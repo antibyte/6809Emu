@@ -6,6 +6,7 @@
   import Popover from "./Popover.svelte";
   import { layout, togglePanel, type PanelId } from "../layout";
   import { toHex } from "../format";
+  import type { DiskSystem } from "../disks";
   import type { IconName } from "../icons";
   import type { CpuVariant, MachineInfo, MachineKind } from "../types";
 
@@ -69,7 +70,7 @@
     onSpeechBaseChange,
     diskController = null,
     onDiskControllerToggle = () => {},
-    onStartOs9 = () => {},
+    onStartDiskSystem = () => {},
   }: {
     running: boolean;
     busy: boolean;
@@ -133,7 +134,7 @@
     /** Floppy controller plugged in; null on machines without one. */
     diskController?: boolean | null;
     onDiskControllerToggle?: (on: boolean) => void;
-    onStartOs9?: () => void;
+    onStartDiskSystem?: (system: DiskSystem) => void;
   } = $props();
 
   /** The list follows `machineKind`, so it stays put if the change is called off. */
@@ -259,7 +260,10 @@
           <Icon name="folder-open" size={13} /> {$t("menu.loadSession")}
         </button>
         <div class="menu-sep"></div>
-        <button class="menu-item" onclick={onStartOs9} disabled={busy} title={$t("disks.startOs9Hint")}>
+        <button class="menu-item" onclick={() => onStartDiskSystem("taskdos")} disabled={busy} title={$t("disks.startTaskdosHint")}>
+          <Icon name="disk" size={13} /> {$t("disks.startTaskdos")}
+        </button>
+        <button class="menu-item" onclick={() => onStartDiskSystem("os9")} disabled={busy} title={$t("disks.startOs9Hint")}>
           <Icon name="disk" size={13} /> {$t("disks.startOs9")}
         </button>
       </Popover>

@@ -102,6 +102,7 @@ pub fn run() {
             commands::machine_disk_export,
             commands::machine_disk_mark_saved,
             commands::machine_start_os9,
+            commands::machine_start_taskdos,
             commands::set_pia_control_line_cmd,
         ])
         .run(tauri::generate_context!())

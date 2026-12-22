@@ -2,7 +2,7 @@
   import { t } from "../i18n";
   import DiskDrives from "./DiskDrives.svelte";
   import Icon from "./Icon.svelte";
-  import { refreshDisks } from "../disks";
+  import { refreshDisks, type DiskSystem } from "../disks";
   import { errorText, saveBytes, type Bytes } from "../saveFile";
   import { showToast } from "../toast";
   import type { MachineKind } from "../types";
@@ -29,7 +29,7 @@
     pollMs = 400,
     onMachineReset,
     onDiskRestart,
-    onStartOs9,
+    onStartDiskSystem,
     onClose,
   }: {
     kind: MachineKind;
@@ -40,7 +40,7 @@
     /** Called after the disk controller was plugged in or out (the machine
      *  restarts, but keeps running). */
     onDiskRestart?: () => void;
-    onStartOs9?: () => void;
+    onStartDiskSystem?: (system: DiskSystem) => void;
     onClose?: () => void;
   } = $props();
 
@@ -336,7 +336,7 @@
     {#if !available}
       <div class="empty-line">{$t("peripherals.unavailable")}</div>
     {:else}
-      <DiskDrives {kind} onRestart={onDiskRestart} {onStartOs9} />
+      <DiskDrives {kind} onRestart={onDiskRestart} {onStartDiskSystem} />
 
       <!-- Cassette -->
       <section class="group" aria-label={$t("peripherals.cassette")}>

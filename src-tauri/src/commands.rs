@@ -9,7 +9,7 @@ use m6809_machine::{
     cassette_rewind, cassette_state, cassette_mark_saved, cassette_recording, cassette_use_recording,
     clear_acia_terminal, disk_eject,
     disk_export, disk_insert, disk_insert_blank, disk_mark_saved, disk_set_controller,
-    disk_start_os9, disk_state, disk_write_protect, mark_session_saved, DiskStateDto,
+    disk_start_os9, disk_start_taskdos, disk_state, disk_write_protect, mark_session_saved, DiskStateDto,
     printer_take_output, set_pia_control_line, CartridgeStateDto, CassetteStateDto,
     get_acia_config, get_acia_terminal, get_ay_config, get_ay_state, get_pia_config, get_pia_state,
     get_speech_config, get_speech_state, list_machines, machine_clear_keys, machine_host_key_event,
@@ -1253,6 +1253,14 @@ pub fn machine_disk_mark_saved(
 #[tauri::command]
 pub fn machine_start_os9(state: State<'_, Arc<AppState>>) -> Result<DiskStateDto, String> {
     let result = with_emulator(&state, disk_start_os9)?;
+    state.clear_trace();
+    Ok(result)
+}
+
+/// Restart the CoCo 2 with the built-in TaskDOS disk and boot it.
+#[tauri::command]
+pub fn machine_start_taskdos(state: State<'_, Arc<AppState>>) -> Result<DiskStateDto, String> {
+    let result = with_emulator(&state, disk_start_taskdos)?;
     state.clear_trace();
     Ok(result)
 }

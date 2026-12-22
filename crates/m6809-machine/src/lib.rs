@@ -18,6 +18,7 @@ mod sam;
 mod sp0256;
 mod speech;
 mod speech_rom;
+mod taskdos;
 mod tms7000;
 mod vdg;
 mod video;
@@ -544,16 +545,10 @@ pub fn disk_mark_saved(
     disk_state_or_error(emu)
 }
 
-/// Start NitrOS-9 on the CoCo 2: fresh copies of the two disks that come with
-/// the emulator go into drives 0 and 1, the machine starts with the disk
-/// controller, and `DOS` boots drive 0.
-pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
-    if current_kind(emu) != MachineKind::Coco2 {
-        return Err("OS-9 needs the CoCo 2 profile".into());
-    }
+/// Restart the CoCo 2 with `disks` in the first drives; `DOS` boots drive 0.
+fn boot_disks(emu: &mut Emulator, disks: Vec<DiskImage>) -> Result<DiskStateDto, String> {
     let c = machine_container(emu).ok_or(NO_DISK_BOARD)?;
-    for (drive, id) in ["nitros9-1", "nitros9-2"].into_iter().enumerate() {
-        let disk = disk_controller::builtin_disk(id).ok_or("Built-in disk image is damaged")?;
+    for (drive, disk) in disks.into_iter().enumerate() {
         c.with_disk(|d| d.insert(drive, Some(disk)));
     }
     let state = disk_set_controller(emu, true)?;
@@ -561,6 +556,33 @@ pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
         c.type_later(BASIC_READY_MS, "DOS\n");
     }
     Ok(state)
+}
+
+/// Start NitrOS-9 on the CoCo 2: fresh copies of the two disks that come with
+/// the emulator go into drives 0 and 1.
+pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
+    if current_kind(emu) != MachineKind::Coco2 {
+        return Err("OS-9 needs the CoCo 2 profile".into());
+    }
+    let disks = ["nitros9-1", "nitros9-2"]
+        .map(disk_controller::builtin_disk)
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Built-in disk image is damaged")?;
+    boot_disks(emu, disks)
+}
+
+/// Start TaskDOS on the CoCo 2 from a fresh system disk in drive 0. The disks
+/// in the other drives stay; an empty drive 1 gets the disk with the sources.
+pub fn disk_start_taskdos(emu: &mut Emulator) -> Result<DiskStateDto, String> {
+    if current_kind(emu) != MachineKind::Coco2 {
+        return Err("TaskDOS needs the CoCo 2 profile".into());
+    }
+    let mut disks = vec![DiskImage::load("TaskDOS.dsk".into(), &taskdos::system_disk()?)?];
+    if !disk_state_or_error(emu)?.drives[1].loaded {
+        disks.push(DiskImage::load("TaskDOS-Source.dsk".into(), &taskdos::source_disk()?)?);
+    }
+    boot_disks(emu, disks)
 }
 
 /// Drive a control line of the bare-metal 6821 ("ca1" | "ca2" | "cb1" | "cb2").

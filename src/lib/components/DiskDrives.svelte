@@ -13,6 +13,7 @@
     setDiskController,
     writeProtectDisk,
     type DiskState,
+    type DiskSystem,
     type DriveState,
   } from "../disks";
   import type { MachineKind } from "../types";
@@ -22,12 +23,12 @@
   let {
     kind,
     onRestart,
-    onStartOs9,
+    onStartDiskSystem,
   }: {
     kind: MachineKind;
     /** The controller was plugged in or out, which restarts the machine. */
     onRestart?: () => void;
-    onStartOs9?: () => void;
+    onStartDiskSystem?: (system: DiskSystem) => void;
   } = $props();
 
   let busy = $state(false);
@@ -128,9 +129,14 @@
     </div>
 
     {#if kind === "coco2"}
-      <button class="btn os9" disabled={busy} onclick={() => onStartOs9?.()}>
-        <Icon name="play" size={12} />{$t("disks.startOs9")}
-      </button>
+      <div class="systems">
+        <button class="btn" disabled={busy} onclick={() => onStartDiskSystem?.("taskdos")} title={$t("disks.startTaskdosHint")}>
+          <Icon name="play" size={12} />{$t("disks.startTaskdos")}
+        </button>
+        <button class="btn" disabled={busy} onclick={() => onStartDiskSystem?.("os9")} title={$t("disks.startOs9Hint")}>
+          <Icon name="play" size={12} />{$t("disks.startOs9")}
+        </button>
+      </div>
     {/if}
 
     {#each $disks.drives as d, i (i)}
@@ -210,6 +216,12 @@
     letter-spacing: 0.04em;
     font-size: 10px;
     font-weight: 600;
+  }
+
+  .systems {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .plug,
