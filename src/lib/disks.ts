@@ -1,5 +1,6 @@
 // Floppy disk drives of the CoCo 2 (Disk BASIC) and the Dragon 32 (DragonDOS).
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { get, writable } from "svelte/store";
 import { askConfirm } from "./confirm";
 import { t } from "./i18n";
@@ -91,15 +92,20 @@ export function fromBase64(data: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 
+/** Disks with unsaved changes, in one drive or in all of them. */
+async function unsavedDisks(drive?: number) {
+  await refreshDisks();
+  return (get(disks)?.drives ?? [])
+    .map((d, index) => ({ index, name: d.name ?? "", modified: d.modified }))
+    .filter((d) => d.modified && (drive === undefined || d.index === drive));
+}
+
 /**
  * Ask before unsaved disk changes get lost (in one drive or in all of them).
  * True = go ahead.
  */
 export async function confirmDiskLoss(drive?: number): Promise<boolean> {
-  await refreshDisks();
-  const changed = (get(disks)?.drives ?? [])
-    .map((d, index) => ({ index, name: d.name ?? "", modified: d.modified }))
-    .filter((d) => d.modified && (drive === undefined || d.index === drive));
+  const changed = await unsavedDisks(drive);
   if (changed.length === 0) return true;
   const text = get(t);
   return askConfirm({
@@ -108,5 +114,22 @@ export async function confirmDiskLoss(drive?: number): Promise<boolean> {
     items: changed.map((d) => `${text("disks.drive")} ${d.index}: ${d.name}`),
     confirm: text("disks.discard"),
     cancel: text("disks.keep"),
+  });
+}
+
+/** Ask before closing the window loses disk changes. Resolves to "stop watching". */
+export function guardWindowClose(): Promise<() => void> {
+  const win = getCurrentWindow();
+  return win.onCloseRequested(async (event) => {
+    try {
+      if ((await unsavedDisks()).length === 0) return;
+      // Closed from the taskbar while minimized: the question must be visible.
+      await win.unminimize();
+      await win.setFocus();
+      if (!(await confirmDiskLoss())) event.preventDefault();
+    } catch (e) {
+      // The window must stay closable whatever goes wrong here.
+      console.error("Close check failed:", e);
+    }
   });
 }

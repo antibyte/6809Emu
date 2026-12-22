@@ -28,7 +28,7 @@
   import { t, locale, toggleLocale } from "./lib/i18n";
   import { theme, cycleTheme } from "./lib/theme";
   import { showToast } from "./lib/toast";
-  import { confirmDiskLoss, disks, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
+  import { confirmDiskLoss, disks, guardWindowClose, refreshDisks, setDiskController, startOs9 } from "./lib/disks";
   import { registerShortcuts } from "./lib/shortcuts";
   import {
     checkForUpdates,
@@ -1457,6 +1457,8 @@ start   LDA  #$42
 
   async function handleInstallUpdate() {
     if (!updateOffer || updateInstalling) return;
+    // Installing ends the app.
+    if (!(await confirmDiskLoss())) return;
     updateInstalling = true;
     updateProgress = null;
     try {
@@ -1698,6 +1700,10 @@ start   LDA  #$42
 
     let unlistenTick: (() => void) | undefined;
     let unlistenStopped: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
+    guardWindowClose()
+      .then((unlisten) => (unlistenClose = unlisten))
+      .catch((e) => console.error("Close guard failed:", e));
 
     (async () => {
       try {
@@ -1780,6 +1786,7 @@ start   LDA  #$42
       stopResize();
       unlistenTick?.();
       unlistenStopped?.();
+      unlistenClose?.();
       unregisterShortcuts();
       mq.removeEventListener("change", onResize);
       if (audioCtx) {
