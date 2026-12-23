@@ -1,4 +1,7 @@
-# Build signed-ready Tauri installers and publish a GitHub Release.
+# Build Tauri installers and publish a GitHub Release.
+#
+# The release is a draft until the installers of all platforms are there and the
+# tests have passed. Its text is the section of the version in CHANGELOG.md.
 #
 # Triggers:
 #   - git tag push:   v1.2.3
@@ -49,11 +52,24 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       draft: ${{ steps.meta.outputs.draft }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      notes: ${{ steps.release.outputs.notes }}
+      release_id: ${{ steps.release.outputs.id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # Without the key the build fails after many minutes, see README → In-App Updates.
+      - name: Check signing key
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$KEY" ]]; then
+            echo "::error::The repository secret TAURI_SIGNING_PRIVATE_KEY is missing."
+            exit 1
+          fi
 
       - name: Resolve version
         id: meta
@@ -113,6 +129,41 @@ jobs:
             echo "Created and pushed tag $TAG"
           fi
 
+      - name: Create draft release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          git show "$TAG:CHANGELOG.md" 2>/dev/null \
+            | awk -v start="## $VERSION" '/^## /{on = ($0 == start || index($0, start " ") == 1); next} on' \
+            | sed -e '/./,$!d' > notes.md || true
+          printf '\n**All changes:** https://github.com/%s/commits/%s\n' "$GITHUB_REPOSITORY" "$TAG" >> notes.md
+
+          # A run that is repeated goes on with its draft.
+          FOUND="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.id) \(.draft)\"" | head -n 1)"
+          if [[ "$FOUND" == *" false" ]]; then
+            echo "::error::Release $TAG is already published."
+            exit 1
+          fi
+          ID="${FOUND%% *}"
+          if [[ -z "$ID" ]]; then
+            ID="$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" \
+              -f name="6809 Emulator $TAG" -F body=@notes.md \
+              -F draft=true -F prerelease="$PRERELEASE" --jq .id)"
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<END_OF_NOTES"
+            cat notes.md
+            echo "END_OF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
   # ---------------------------------------------------------------------------
   # Matrix build (Windows / macOS / Linux) via tauri-action
   # ---------------------------------------------------------------------------
@@ -155,6 +206,7 @@ jobs:
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
+            xdg-utils \
             libssl-dev
 
       - name: Setup Rust
@@ -212,31 +264,17 @@ jobs:
           # APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY
           # APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID
         with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          # Only for the addresses in latest.json.
           tagName: ${{ needs.prepare.outputs.tag }}
-          releaseName: "6809 Emulator ${{ needs.prepare.outputs.tag }}"
-          releaseBody: |
-            ## 6809 Emulator ${{ needs.prepare.outputs.tag }}
-
-            Desktop build of the MC6809 / HD6309 emulator (Tauri + Svelte).
-
-            ### Downloads
-            Installers for **Windows**, **macOS** (universal) and **Linux** are attached below.
-
-            ### Notes
-            - CoCo 2 / Dragon 32 profiles include Microsoft BASIC ROMs for private use.
-            - Existing installs can update via **Help → Check for updates…**.
-            - See the README for development setup.
-
-            **Full changelog:** https://github.com/${{ github.repository }}/compare/${{ needs.prepare.outputs.tag }}@%5E...${{ needs.prepare.outputs.tag }}
-          releaseDraft: ${{ needs.prepare.outputs.draft == 'true' }}
-          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          releaseBody: ${{ needs.prepare.outputs.notes }}
           args: ${{ matrix.args }}
           projectPath: .
           tauriScript: npm run tauri
           includeUpdaterJson: true
 
   # ---------------------------------------------------------------------------
-  # Optional: run Rust tests once on Linux for the release tag
+  # Run Rust tests once on Linux for the release tag
   # ---------------------------------------------------------------------------
   test:
     name: Test (Linux)
@@ -259,3 +297,33 @@ jobs:
           -p m6809-asm
           -p m6809-machine
           --all-features
+
+  # ---------------------------------------------------------------------------
+  # Publish the draft once everything is there
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish release
+    needs: [prepare, build, test]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE: repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }}
+    steps:
+      - name: Check installers and update file
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "$RELEASE" --jq '.assets[].name' | tee assets.txt
+          for kind in .exe .msi .dmg .app.tar.gz .AppImage .deb; do
+            grep -q -- "${kind//./\\.}\$" assets.txt || { echo "::error::No $kind file."; exit 1; }
+          done
+          URL="$(gh api "$RELEASE" --jq '.assets[] | select(.name == "latest.json") | .url')"
+          gh api -H "Accept: application/octet-stream" "$URL" > latest.json
+          for platform in windows-x86_64 darwin-aarch64 darwin-x86_64 linux-x86_64; do
+            jq -e --arg p "$platform" '.platforms[$p] | .url and .signature' latest.json > /dev/null \
+              || { echo "::error::No update for $platform in latest.json."; exit 1; }
+          done
+
+      - name: Publish
+        if: needs.prepare.outputs.draft != 'true'
+        run: gh api -X PATCH "$RELEASE" -F draft=false --jq .html_url

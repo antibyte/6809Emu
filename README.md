@@ -332,7 +332,10 @@ hoglet67's logic-analyser verified 6809Decoder) where it differs from MAME.
 
 ## Releases (GitHub Actions)
 
-Automated builds run on every version tag (`v*`).
+Automated builds run on every version tag (`v*`). The text of the release is the
+section of that version in `CHANGELOG.md` (`## 0.2.0`), so write it first. The release
+stays a draft until the installers of all platforms are uploaded and the tests have
+passed; if something fails, repeat the failed jobs or delete the draft.
 
 ### One-command release (recommended)
 
