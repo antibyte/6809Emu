@@ -334,6 +334,8 @@
   "video.sourceVdg": "Bild des CoCo / Dragon (MC6847)",
   "video.sourceVdp": "Bild des Videochips (TMS9918A)",
   "video.off": "Bild aus",
+  "video.crt": "Röhrenmonitor",
+  "video.crtHint": "Röhrenmonitor: grüne Schrift auf Schwarz, nachleuchtend; aus: Originalfarben",
   "video.mouseJoystick": "Maus-Joystick",
   "video.mouseJoystickHint": "Maus als rechter Joystick: Zeiger = Knüppel, linke Taste = Feuer",
   "video.modalKbdHint": "Eingaben gehen an die Maschine · Esc schließt · Pos1 = CLEAR · Ende = BREAK",

@@ -4,10 +4,10 @@
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import VideoSourceSwitch from "./VideoSourceSwitch.svelte";
+  import CrtScreen, { crtEnabled } from "./CrtScreen.svelte";
   import { fmtAddr } from "../format";
   import type { ScreenFrame, VdpFrame, VideoFrame, VideoSource } from "../types";
   import {
-    FramePainter,
     MouseJoystick,
     fitScale,
     isBlank,
@@ -56,7 +56,6 @@
 
   const frame = $derived<ScreenFrame | null>(source === "vdp" ? vdp : vdg);
   const blank = $derived(isBlank(source, vdp));
-  const painter = new FramePainter();
   const joystick = new MouseJoystick();
   /** Keys sent down to the machine and not yet released. */
   const pressed = new Set<string>();
@@ -65,12 +64,6 @@
   const scale = $derived(
     frame ? fitScale(viewportW - CHROME_W, viewportH - CHROME_H, frame.width, frame.height) : 0,
   );
-
-  $effect(() => {
-    const canvas = canvasEl;
-    const current = frame;
-    if (open && canvas && current) painter.paint(canvas, current);
-  });
 
   $effect(() => {
     if (!open) return;
@@ -231,6 +224,16 @@
           {#if frame}
             <button
               class="icon-btn"
+              class:active={$crtEnabled}
+              aria-pressed={$crtEnabled}
+              onclick={() => crtEnabled.update((on) => !on)}
+              title={$t("video.crtHint")}
+              aria-label={$t("video.crt")}
+            >
+              <Icon name="crt" size={14} />
+            </button>
+            <button
+              class="icon-btn"
               class:active={$mouseJoystickEnabled}
               aria-pressed={$mouseJoystickEnabled}
               onclick={toggleMouseJoystick}
@@ -274,13 +277,13 @@
             onpointerup={handlePointerUp}
             onlostpointercapture={() => joystick.release()}
           >
-            <canvas
-              class="screen"
-              bind:this={canvasEl}
-              style:width="{frame.width * scale}px"
-              style:height="{frame.height * scale}px"
-              aria-label={$t("video.screen")}
-            ></canvas>
+            <CrtScreen
+              {frame}
+              {source}
+              width={frame.width * scale}
+              height={frame.height * scale}
+              bind:canvas={canvasEl}
+            />
           </div>
           {#if canType}
             <div class="hint mono" class:on={focused}>{$t("video.modalKbdHint")}</div>
@@ -453,16 +456,6 @@
   .screen-wrap.joystick {
     cursor: crosshair;
     touch-action: none;
-  }
-
-  .screen {
-    display: block;
-    image-rendering: crisp-edges;
-    image-rendering: pixelated;
-    border: 1px solid var(--crt-border);
-    border-radius: 6px;
-    box-shadow: 0 0 24px color-mix(in srgb, var(--crt-glow) 35%, transparent);
-    user-select: none;
   }
 
   .hint {

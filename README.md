@@ -67,6 +67,11 @@ panel holds the cassette deck (`.CAS` files for CLOAD/CLOADM, CSAVE
 recordings), the printer output (LLIST / `PRINT #-2`), ROM cartridges
 (autostart via CART*) and joystick sliders. `SOUND`/`PLAY` are audible.
 
+The screen looks like a green monitor: bright text on black with afterglow, scan
+lines and a soft glow. Colours of graphics stay as they are. The monitor button in
+the screen panel switches to the original colours of the MC6847 (dark green on
+bright green) and back.
+
 **Floppy disks (CoCo 2 / Dragon 32)**
 
 The **Peripherals** panel has four drives. Inserting an image plugs the disk

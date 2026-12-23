@@ -20,6 +20,9 @@
 >
   {#if name === "run" || name === "play"}
     <path d="M4 2.5v11l9-5.5z" />
+  {:else if name === "crt"}
+    <rect x="1.7" y="2.2" width="12.6" height="11.6" rx="2.6" stroke="currentColor" stroke-width="1.4" fill="none" />
+    <path d="M4.4 5.8h7.2M4.4 8h7.2M4.4 10.2h4.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
   {:else if name === "pause"}
     <path d="M4 2h3v12H4zm5 0h3v12H9z" />
   {:else if name === "step"}

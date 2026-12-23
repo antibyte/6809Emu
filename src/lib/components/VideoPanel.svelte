@@ -5,64 +5,6 @@
 
   // Shared by VideoPanel and VideoModal.
 
-  const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x0a0b0c0d]).buffer)[0] === 0x0d;
-
-  /** "#rrggbb" → opaque pixel word for an ImageData Uint32 view. */
-  function pixelWord(hex: string): number {
-    const v = Number.parseInt(hex.replace("#", ""), 16) || 0;
-    const r = (v >> 16) & 0xff;
-    const g = (v >> 8) & 0xff;
-    const b = v & 0xff;
-    return LITTLE_ENDIAN
-      ? (0xff000000 | (b << 16) | (g << 8) | r) >>> 0
-      : ((r << 24) | (g << 16) | (b << 8) | 0xff) >>> 0;
-  }
-
-  /** Paints palette-indexed frames onto a canvas; unchanged frames (same hash) are skipped. */
-  export class FramePainter {
-    #canvas: HTMLCanvasElement | null = null;
-    #hash = "";
-    #image: ImageData | null = null;
-    #words: Uint32Array | null = null;
-    #paletteKey = "";
-    #lut = new Uint32Array(256);
-
-    paint(canvas: HTMLCanvasElement, frame: ScreenFrame): void {
-      const { width, height } = frame;
-      if (!frame.pixels || !(width > 0) || !(height > 0)) return;
-      if (canvas === this.#canvas && frame.hash === this.#hash) return;
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      const ctx = canvas.getContext("2d", { alpha: false });
-      if (!ctx) return;
-      if (!this.#image || this.#image.width !== width || this.#image.height !== height) {
-        this.#image = ctx.createImageData(width, height);
-        this.#words = new Uint32Array(this.#image.data.buffer);
-      }
-      const paletteKey = frame.palette.join(",");
-      if (paletteKey !== this.#paletteKey) {
-        this.#lut.fill(pixelWord("#000000"));
-        frame.palette.slice(0, 256).forEach((colour, i) => (this.#lut[i] = pixelWord(colour)));
-        this.#paletteKey = paletteKey;
-      }
-      let indices: string;
-      try {
-        indices = atob(frame.pixels);
-      } catch {
-        return;
-      }
-      const words = this.#words!;
-      const lut = this.#lut;
-      const count = Math.min(indices.length, words.length);
-      for (let i = 0; i < count; i++) {
-        words[i] = lut[indices.charCodeAt(i)];
-      }
-      ctx.putImageData(this.#image, 0, 0);
-      this.#canvas = canvas;
-      this.#hash = frame.hash;
-    }
-  }
-
   /** Scale that fits `w`×`h` into the available box, snapped to whole device pixels when that costs ≤ 15 %. */
   export function fitScale(availW: number, availH: number, w: number, h: number): number {
     if (!(availW > 0) || !(availH > 0) || !(w > 0) || !(h > 0)) return 0;
@@ -188,6 +130,7 @@
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import EmptyState from "./EmptyState.svelte";
+  import CrtScreen, { crtEnabled } from "./CrtScreen.svelte";
   import VideoSourceSwitch from "./VideoSourceSwitch.svelte";
   import { fmtAddr, fmtByte } from "../format";
 
@@ -226,7 +169,6 @@
   let boxH = $state(0);
 
   const frame = $derived<ScreenFrame | null>(source === "vdp" ? vdp : vdg);
-  const painter = new FramePainter();
   const joystick = new MouseJoystick();
   /** Keys sent down to the machine and not yet released. */
   const pressed = new Set<string>();
@@ -245,12 +187,6 @@
     return `${fmtAddr(vdg.base_addr)}–${fmtAddr(end)} · SAM V=${vdg.sam_v} F=${fmtByte(vdg.sam_f)} · PIA1 PB=${fmtByte(vdg.vdg_ctrl)}`;
   });
   const blank = $derived(isBlank(source, vdp));
-
-  $effect(() => {
-    const canvas = canvasEl;
-    const current = frame;
-    if (canvas && current) painter.paint(canvas, current);
-  });
 
   $effect(() => {
     const el = bodyEl;
@@ -363,6 +299,16 @@
         {/if}
         <button
           class="hdr-btn"
+          class:active={$crtEnabled}
+          aria-pressed={$crtEnabled}
+          onclick={() => crtEnabled.update((on) => !on)}
+          title={$t("video.crtHint")}
+          aria-label={$t("video.crt")}
+        >
+          <Icon name="crt" size={13} />
+        </button>
+        <button
+          class="hdr-btn"
           class:active={$mouseJoystickEnabled}
           aria-pressed={$mouseJoystickEnabled}
           onclick={toggleMouseJoystick}
@@ -412,13 +358,7 @@
     {#if !frame}
       <EmptyState icon="video" message={$t("machine.videoEmpty")} size={13} />
     {:else}
-      <canvas
-        class="screen"
-        bind:this={canvasEl}
-        style:width="{cssWidth}px"
-        style:height="{cssHeight}px"
-        aria-label={$t("video.screen")}
-      ></canvas>
+      <CrtScreen {frame} {source} width={cssWidth} height={cssHeight} bind:canvas={canvasEl} />
       {#if hintBelow}
         <span class="type-hint" class:on={focused}>{focused ? $t("machine.kbdActive") : $t("machine.kbdHint")}</span>
       {/if}
@@ -493,6 +433,12 @@
     }
   }
 
+  @container (max-width: 400px) {
+    .two-sources .panel-header .mode {
+      display: none;
+    }
+  }
+
   @container (max-width: 320px) {
     .video-panel .panel-header .dims {
       display: none;
@@ -533,16 +479,5 @@
   .crt-body.joystick {
     cursor: crosshair;
     touch-action: none;
-  }
-
-  .screen {
-    display: block;
-    flex: none;
-    image-rendering: crisp-edges;
-    image-rendering: pixelated;
-    border: 1px solid var(--crt-border);
-    border-radius: 4px;
-    box-shadow: 0 0 18px color-mix(in srgb, var(--crt-glow) 35%, transparent);
-    user-select: none;
   }
 </style>

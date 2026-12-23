@@ -334,6 +334,8 @@
   "video.sourceVdg": "Picture of the CoCo / Dragon (MC6847)",
   "video.sourceVdp": "Picture of the video chip (TMS9918A)",
   "video.off": "Picture off",
+  "video.crt": "CRT monitor",
+  "video.crtHint": "CRT monitor: green text on black with afterglow; off: original colours",
   "video.mouseJoystick": "Mouse joystick",
   "video.mouseJoystickHint": "Mouse as right joystick: pointer = stick, left button = fire",
   "video.modalKbdHint": "Typing goes to the machine · Esc closes · Home = CLEAR · End = BREAK",

@@ -23,6 +23,7 @@ export type IconName =
   | "list"
   | "terminal"
   | "video"
+  | "crt"
   | "registers"
   | "disasm"
   | "code"
