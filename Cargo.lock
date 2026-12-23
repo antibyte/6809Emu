@@ -1897,7 +1897,7 @@ checksum = "953f07c43838f8e6f9758cab68bf5bed85465e7587ebe0b823f1bcd81978ad3a"
 
 [[package]]
 name = "m6809-asm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "m6809-core",
  "serde",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "m6809-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bitflags 2.13.0",
  "log",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "m6809-emu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "m6809-machine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "m6809-asm",
  "m6809-core",
