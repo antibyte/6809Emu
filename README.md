@@ -30,8 +30,8 @@ MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
   `.vdk` and `.dmk` images; motor and head steps can be heard (can be switched off)
 - NitrOS-9 Level 1 (OS-9) boots on the CoCo 2 with one click
 - TaskDOS, a small multitasking DOS made for this emulator: four screens, a file
-  manager with two windows, editor, assembler and disassembler and two games,
-  all in 6809 assembly
+  manager with two windows, editor, assembler and disassembler, a BASIC
+  interpreter with graphics, music and speech, and two games, all in 6809 assembly
 - Optional TMS9918A video display processor with 16 KB of its own memory, 15
   colours and 32 sprites (MMIO `$FF70`), emulated register by register and drawn
   line by line
@@ -96,15 +96,16 @@ is 8080 code and does not run on a 6809.
 **TaskDOS**
 
 **File → Start TaskDOS** switches to the CoCo 2, inserts the built-in system disk
-in drive 0 and types `DOS`; loading takes about 5 seconds. If drives 1 and 2 are
-empty, they get the disks with the sources of all programs and of the games. It
-also plugs in the TMS9918A video chip and the AY-3-8910 sound chip, the latter at
+in drive 0 and types `DOS`; loading takes about 5 seconds. If the other drives are
+empty, they get the disks with the sources of the programs (1) and of the games
+(2) and with programs in BASIC (3). It also plugs in the TMS9918A video chip, the
+SP0256/CTS256 speech synthesizer and the AY-3-8910 sound chip, the latter at
 `$FF60` because the disk controller occupies its usual address. TaskDOS switches
 between up to 12 tasks 60 times a second. Each of its four screens has its own
 command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain one.
 
-- `HELP` lists the built-in commands: `DIR TYPE COPY DEL REN ECHO PS KILL MEM TIME
-  CLS DO BYE`. `PROGRAM &` runs in the background, `COMMAND >FILE` writes to a
+- `HELP` lists the built-in commands: `DIR TYPE COPY DEL REN ECHO SAY PS KILL MEM
+  TIME CLS DO BYE`. `SAY HELLO` speaks. `PROGRAM &` runs in the background, `COMMAND >FILE` writes to a
   file, `>>FILE` adds to it, BREAK (End) stops a program. `DO NAME` runs the
   commands in `NAME.BAT`; `AUTO.BAT` on drive 0 runs at the start. Programs are
   found on the current drive and on drive 0.
@@ -124,6 +125,7 @@ command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain on
   The screen panel shows the picture as soon as a game switches it on. Arrows,
   Space, P for a pause, M for music off and on, Q or BREAK to end. Esc shows the
   next text screen; the game waits meanwhile, unseen and silent.
+- `BASIC` starts the BASIC interpreter, `BASIC NAME` runs `NAME.BAS`; see below.
 - `TYPE README.TXT` describes the system calls for your own programs; `HELLO.ASM`
   is a short example. To change a program, go to the source disk with `1:` and
   type, for example, `EDIT MC` and `ASM MC`. The sources of the games are on
@@ -135,6 +137,26 @@ command line; Esc (CLEAR) shows the next one, Esc together with 1-4 a certain on
 While a sector is read or written, the other tasks wait (up to a fifth of a
 second), and there is no memory protection between tasks. The sources are in
 `crates/m6809-machine/taskdos/`; the disks are made from them at first use.
+
+**BASIC in TaskDOS**
+
+A classic BASIC with line numbers: lines with a number are stored, others run at
+once. It has the usual commands (`RUN LIST NEW LOAD SAVE MERGE RENUM AUTO DEL EDIT
+CONT TRON`) and statements, numbers with nine digits, texts, arrays, `DEF FN`,
+`WHILE`, `ON ERROR`, `PRINT USING` and files. Beyond that:
+
+- Graphics on the TMS9918A, 256 × 192 points: `SCREEN COLOR PSET LINE CIRCLE PAINT
+  DRAW GPRINT`, and 32 sprites with `SPRITE$` and `PUT SPRITE`. `STICK(0)` and
+  `STRIG(0)` read the arrows and the space bar.
+- Sound on the AY-3-8910: `SOUND`, `NOISE` and `PLAY "T120O4L8CDE","..."` with up to
+  three voices, which sound while the program goes on.
+- Speech: `SAY "HELLO WORLD"` speaks English text, `SAY 27,7,45,53` single sounds.
+- **From the editor**: `EDIT DEMO.BAS`, then Esc+R saves the program and runs it.
+  After an error the cursor stands on the line that caused it. In `MC`, Enter runs
+  a `.BAS` file.
+- Drive 3 has 14 example programs and the manual (`TYPE 3:BASIC.TXT`): `HELLO GUESS
+  TALK MUSIC SOUNDS PIANO CURVES HAT MAZE CLOCK DEMO CATCH PHONE SIEVE`. They are
+  also in `crates/m6809-machine/taskdos/basic/`. Try `3:` and `BASIC DEMO`.
 
 **Serial console (ACIA terminal)**
 

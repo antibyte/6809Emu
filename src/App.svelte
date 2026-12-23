@@ -724,7 +724,7 @@ start   LDA  #$42
   /** CoCo 2 with the built-in disks of an operating system, from any machine, in one go. */
   async function handleStartDiskSystem(system: DiskSystem) {
     const otherMachine = machineState.kind !== "coco2";
-    // TaskDOS replaces drive 0 only; its second disk goes into drive 1 if that is empty.
+    // TaskDOS replaces drive 0 only; its other disks go into drives that are empty.
     const drives = otherMachine || system === "os9" ? "all" : 0;
     if (!(await confirmLoss({ disks: drives, recording: otherMachine }))) return;
     if (otherMachine && !(await handleMachineChange("coco2", true))) return;

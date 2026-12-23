@@ -345,7 +345,7 @@ SPA1    JSR SETNAM
         LBNE SPBAD
         LDD ,S
         CMPD #$5458      ; "TX"
-        LBNE SPBAD
+        BNE SPBAD
         LDD 6,S
         CMPA #$C0
         BHS SPMEM
@@ -410,7 +410,7 @@ SPCLS   PSHS B
         PULS B
 SPFREE  LDY 14,S
         LDA P_PID,Y
-        JSR FREEPR
+        BSR FREEPR
         CLR P_STAT,Y
 SPNO    LEAS 16,S
         STB 1,S
@@ -522,6 +522,7 @@ EX3     LEAU 32,U
         JSR VCLOSE
         JSR ACLOSE
         ORCC #$50
+        JSR UNHOOK
         LDX CURP
         LDS #KSTACK      ; its own stack is freed now
         LDA CURPID
@@ -1120,23 +1121,23 @@ OP2     JSR UNLOCK
         BNE OP6
         LDX 2,S          ; append: copy the old file to the new one
         CLRA
-        JSR OPEN
+        BSR OPEN
         BCS OP5
         PSHS A
 OP3     LDB ,S
-        JSR FGETC
+        BSR FGETC
         BCS OP4
         LDB 1,S
-        JSR FPUTC        ; CLOSE tells its errors
+        BSR FPUTC        ; CLOSE tells its errors
         BRA OP3
 OP4     PULS A
-        JSR CLOSE
+        BSR CLOSE
         CMPB #E_EOF
         BEQ OP6
 OP5     CMPB #E_FIND     ; there is no old file
         BEQ OP6
         LDA ,S
-        JSR ABORT
+        BSR ABORT
         BRA OPERR
 OP6     ANDCC #$FE
         PULS D,X,Y,U,PC
@@ -1401,14 +1402,14 @@ SYSNAM  FCC "EXIT  PUTC  PUTS  PUTNL PUTHEXPUTDECGETC  KEY   GETLIN"
         FCC "TICKS GETTIMSETTIMPERRORBREAK SYSTAB"
         FCC "DRIVE ABORT FFIRSTFNEXT "
         FCC "VOPEN VCLOSEVREG  VWRITEVREAD VFILL VSYNC HELD  "
-        FCC "AOPEN ACLOSEAREG  ",0
+        FCC "AOPEN ACLOSEAREG  SAY   TALKS HOOK  ",0
 
 ; Print the message for error B
 PERROR  PSHS D,X
         LDX #ERRM
         JSR PUTS
         DECB
-        CMPB #18
+        CMPB #19
         BLO PE1
         INCB             ; a program's own number
         CLRA
@@ -1443,3 +1444,4 @@ ERRS    FCC "END OF FILE",0
         FCC "NO SUCH TASK",0
         FCC "NO VIDEO CHIP",0
         FCC "NO SOUND CHIP",0
+        FCC "NO SPEECH CHIP",0

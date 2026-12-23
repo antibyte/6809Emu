@@ -1,4 +1,4 @@
-; TaskDOS 1.3 - a small multitasking DOS for the 64K CoCo 2
+; TaskDOS 1.4 - a small multitasking DOS for the 64K CoCo 2
 ;
 ; The kernel image fills the system tracks 34 and 33. The DOS command of Disk
 ; BASIC loads track 34 to $2600 and jumps to $2602; BOOT moves it to $DB00,
@@ -132,6 +132,8 @@ FREEP   EQU $D9D8
 NEWNAM  EQU $D9DA
 KRAW    EQU $D9E5        ; keyboard rows with all columns low
 DSP     EQU $D9E6        ; stack at the start of the transfer
+HOOKT   EQU $D9EA        ; 5 hooks: process or 0, its DP, routine
+HTICK   EQU $D9FE        ; ticks since the hooks were called
 
 ; Error numbers
 E_EOF   EQU 1
@@ -154,7 +156,7 @@ E_NOTSK EQU 16
         ORG $DB00
 KBASE   FCC "OS"
         LBRA BOOT
-        FCC "TASKDOS 1.3"
+        FCC "TASKDOS 1.4"
 
 ; ---- system calls (names in SYSNAM, same order) ----
 JTAB    JMP EXIT         ; B=code: end the program
@@ -210,6 +212,9 @@ JTAB    JMP EXIT         ; B=code: end the program
         JMP AOPEN        ; take the sound chip
         JMP ACLOSE
         JMP AREG         ; A=value, B=register
+        JMP SAY          ; X=text to be spoken
+        JMP TALKS        ; > A=0: silent
+        JMP HOOK         ; X=routine called 60 times per second, 0: none any more
 JTEND
 
 ; ---- interrupts ----
@@ -379,6 +384,7 @@ TRAPM   FCC "SWI BEFORE ",0
 TICK    LDB LOST
         CLR LOST
         INCB
+        STB HTICK
         PSHS B
         CLRA
         ADDD TICKW
@@ -437,6 +443,18 @@ TK6     LEAX 32,X
         LDA $FF00        ; from here on is new for it
         STA KRAW
         BSR KSCAN
+        LDY #HOOKT       ; routines of the programs
+TK8     LDD ,Y
+        TSTA
+        BEQ TK9
+        TFR B,DP
+        LDA HTICK
+        PSHS Y
+        JSR [2,Y]
+        PULS Y
+TK9     LEAY 4,Y
+        CMPY #HOOKT+20
+        BNE TK8
         LDU ACONP        ; blink the cursor
         LDA C_CUR,U
         BEQ TK7
@@ -865,7 +883,7 @@ KG1     TSTA
 GETLIN  PSHS D,X,Y,U
         LDY 2,S          ; next character
         CLR ,S           ; length
-GL1     JSR GETC
+GL1     BSR GETC
         CMPA #13
         BEQ GL8
         CMPA #3
@@ -893,12 +911,12 @@ GL9     LDA ,Y
         BSR GLADD
         BCC GL9
         BRA GL1
-GL7     JSR CNEWL
+GL7     BSR CNEWL
         CLR [2,S]
         CLR 1,S
         ORCC #1
         PULS D,X,Y,U,PC
-GL8     JSR CNEWL
+GL8     BSR CNEWL
         CLR ,Y
         LDA ,S
         STA 1,S
@@ -1392,7 +1410,7 @@ BT12    JSR DSKX
         BNE BT12
         LDX #NOPROC      ; one shell on each console
         STX CURP
-BT13    JSR NEWPID
+BT13    BSR NEWPID
         LDX CURP
         LDU #SHELL
         STU P_SP,Y

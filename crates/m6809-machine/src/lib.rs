@@ -604,9 +604,10 @@ pub fn disk_start_os9(emu: &mut Emulator) -> Result<DiskStateDto, String> {
 }
 
 /// Start TaskDOS on the CoCo 2 from a fresh system disk in drive 0. The disks
-/// in the other drives stay; if drive 1 or 2 is empty, it gets the disk with the
-/// sources of the programs or of the games.
-/// The VDP and the AY-3-8910 are plugged in where the kernel looks for them.
+/// in the other drives stay; if one of them is empty, it gets the disk with the
+/// sources of the programs (1) or of the games (2), or BASIC programs (3).
+/// The VDP, the AY-3-8910 and the speech synthesizer are plugged in where the
+/// kernel looks for them.
 pub fn disk_start_taskdos(emu: &mut Emulator) -> Result<DiskStateDto, String> {
     if current_kind(emu) != MachineKind::Coco2 {
         return Err("TaskDOS needs the CoCo 2 profile".into());
@@ -619,6 +620,9 @@ pub fn disk_start_taskdos(emu: &mut Emulator) -> Result<DiskStateDto, String> {
     if !drives[2].loaded {
         disks.push((2, "TaskDOS-Games.dsk", taskdos::games_disk()?));
     }
+    if !drives[3].loaded {
+        disks.push((3, "TaskDOS-Basic.dsk", taskdos::basic_disk()?));
+    }
     let disks = disks
         .into_iter()
         .map(|(drive, name, file)| Ok((drive, DiskImage::load(name.into(), &file)?)))
@@ -627,6 +631,15 @@ pub fn disk_start_taskdos(emu: &mut Emulator) -> Result<DiskStateDto, String> {
     set_ay_config(
         emu,
         AyConfig { enabled: true, base_addr: taskdos::AY_BASE, ..AyConfig::default() },
+    );
+    set_speech_config(
+        emu,
+        SpeechConfig {
+            enabled: true,
+            base_addr: taskdos::SPEECH_BASE,
+            cts_enabled: true,
+            ..get_speech_config(emu)
+        },
     );
     boot_disks(emu, disks)
 }

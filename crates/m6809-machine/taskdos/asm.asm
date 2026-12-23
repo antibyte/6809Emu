@@ -36,6 +36,7 @@ ENDED   EQU 32
 QUOTE   EQU 33
 NAMES   EQU 34           ; SYSTEM CALL NAMES
 TOKLEN  EQU 36
+SYMLIM  EQU 38           ; END OF THE ROOM FOR SYMBOLS
 SPTR    EQU 50           ; NEXT CHARACTER OF THE SOURCE
 SEND    EQU 52           ; END OF THE BUFFER
 OPTR    EQU 54           ; THE SAME FOR OUTER
@@ -49,7 +50,7 @@ FNAME3  EQU $80
 LINBUF  EQU $0100
 HASH    EQU $0180        ; 32 LISTS OF SYMBOLS
 SYMTAB  EQU $01C0
-SYMEND  EQU $2880
+SYMEND  EQU $287F        ; ROOM FOR 763 OF THEM
 BUF1    EQU $2880        ; 2K OF THE SOURCE
 BUF2    EQU $3080        ; AND OF AN INCLUDED FILE
 
@@ -59,6 +60,7 @@ S_NAME  EQU 2
 S_VAL   EQU 10
 S_KIND  EQU 12
 S_SIZE  EQU 13
+CHUNK   EQU $0D00        ; 256 MORE
 
 START   STU <BASE
         PSHS X
@@ -68,6 +70,8 @@ START   STU <BASE
         PULS X
         LEAY SYMTAB,U
         STY <FREEP
+        LEAY SYMEND,U
+        STY <SYMLIM
         LEAY FNAME,U
         LBSR COPYNM
         LEAX SFX1,PCR
@@ -380,12 +384,17 @@ LU3     ORCC #1
 ; NEW SYMBOL TOK WITH THE ADDRESS, LIST HEAD Y
 INSERT  PSHS X,U
         LDU <FREEP
-        LDX <BASE
-        LEAX SYMEND,X
-        PSHS X
-        CMPU ,S++
-        BHS FULL
-        LDD ,Y
+        CMPU <SYMLIM
+        BNE INS1
+        PSHS Y
+        LDD #CHUNK
+        JSR ALLOC
+        PULS Y
+        BCS FULL
+        LEAU ,X
+        LEAX CHUNK,X
+        STX <SYMLIM
+INS1    LDD ,Y
         STD ,U
         STU ,Y
         LDD <TOK

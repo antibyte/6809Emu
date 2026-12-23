@@ -6,7 +6,8 @@
 //! fills tracks 34 and 33, where the DOS command of Disk BASIC finds it.
 //!
 //! Two more disks hold the sources of the programs and of the games. They also
-//! assemble with the assembler of TaskDOS itself, to the same bytes.
+//! assemble with the assembler of TaskDOS itself, to the same bytes. The fourth
+//! disk has example programs for the BASIC interpreter, and its manual.
 
 use std::sync::OnceLock;
 
@@ -54,16 +55,47 @@ const GAMES: [(&str, &str); 4] = [
     ("AY", include_str!("../taskdos/ay.asm")),
 ];
 
+/// The BASIC interpreter. Its text is longer than a disk, so it is not on any.
+const BASIC: [(&str, &str); 5] = [
+    ("BASIC", include_str!("../taskdos/basic.asm")),
+    ("BMATH", include_str!("../taskdos/bmath.asm")),
+    ("BTEXT", include_str!("../taskdos/btext.asm")),
+    ("BGRAPH", include_str!("../taskdos/bgraph.asm")),
+    ("BSOUND", include_str!("../taskdos/bsound.asm")),
+];
+
+const BASIC_MANUAL: &str = include_str!("../taskdos/basic.txt");
+
+/// Programs in BASIC (type BAS), on the disk with its manual.
+const BASIC_PROGRAMS: [(&str, &str); 14] = [
+    ("HELLO", include_str!("../taskdos/basic/hello.bas")),
+    ("GUESS", include_str!("../taskdos/basic/guess.bas")),
+    ("TALK", include_str!("../taskdos/basic/talk.bas")),
+    ("MUSIC", include_str!("../taskdos/basic/music.bas")),
+    ("SOUNDS", include_str!("../taskdos/basic/sounds.bas")),
+    ("PIANO", include_str!("../taskdos/basic/piano.bas")),
+    ("CURVES", include_str!("../taskdos/basic/curves.bas")),
+    ("HAT", include_str!("../taskdos/basic/hat.bas")),
+    ("MAZE", include_str!("../taskdos/basic/maze.bas")),
+    ("CLOCK", include_str!("../taskdos/basic/clock.bas")),
+    ("DEMO", include_str!("../taskdos/basic/demo.bas")),
+    ("CATCH", include_str!("../taskdos/basic/catch.bas")),
+    ("PHONE", include_str!("../taskdos/basic/phone.bas")),
+    ("SIEVE", include_str!("../taskdos/basic/sieve.bas")),
+];
+
 /// Where TaskDOS looks for the AY-3-8910. Its usual place, $FF40, belongs to the
 /// disk controller on the CoCo.
 pub const AY_BASE: u16 = 0xFF60;
+/// And for the speech synthesizer.
+pub const SPEECH_BASE: u16 = 0xFF50;
 
 const README: &str = include_str!("../taskdos/readme.txt");
 
 /// Programs on the disk, assembled from the source of the same name.
-const PROGRAMS: [&str; 14] = [
+const PROGRAMS: [&str; 15] = [
     "MC", "EDIT", "ASM", "DASM", "DUMP", "FIND", "FORMAT", "BACKUP", "CHECK", "CLOCK", "HELLO",
-    "PRIMES", "MUNCH", "BLOCKS",
+    "PRIMES", "MUNCH", "BLOCKS", "BASIC",
 ];
 
 /// Short sources to try things out, on the system disk as well.
@@ -83,6 +115,16 @@ pub fn source_disk() -> Result<Vec<u8>, String> {
 /// The disk with the sources of the games.
 pub fn games_disk() -> Result<Vec<u8>, String> {
     disk_of_texts(&GAMES)
+}
+
+/// The disk with the manual of BASIC and the example programs.
+pub fn basic_disk() -> Result<Vec<u8>, String> {
+    let mut disk = Disk::new();
+    disk.add("BASIC", "TXT", &text_file(BASIC_MANUAL))?;
+    for (name, text) in BASIC_PROGRAMS {
+        disk.add(name, "BAS", &text_file(text))?;
+    }
+    Ok(disk.finish())
 }
 
 fn disk_of_texts(files: &[(&str, &str)]) -> Result<Vec<u8>, String> {
@@ -137,7 +179,7 @@ fn system_calls() -> Vec<(&'static str, u16)> {
 }
 
 fn source(name: &str) -> Option<&'static str> {
-    let mut files = SOURCES.iter().chain(&GAMES);
+    let mut files = SOURCES.iter().chain(&GAMES).chain(&BASIC);
     files.find(|(n, _)| *n == name).map(|(_, text)| *text)
 }
 
@@ -242,7 +284,7 @@ mod tests {
 
     #[test]
     fn all_disks_can_be_built() {
-        for disk in [system_disk(), source_disk(), games_disk()] {
+        for disk in [system_disk(), source_disk(), games_disk(), basic_disk()] {
             assert_eq!(disk.unwrap().len(), 161_280);
         }
     }
@@ -262,6 +304,25 @@ mod tests {
                     assert!(label.len() <= 8, "{name}: {label} is too long");
                 }
             }
+        }
+    }
+
+    /// The keywords of BASIC as its table has them, and the manual.
+    #[test]
+    fn the_manual_of_basic_has_every_keyword() {
+        assert!(BASIC_MANUAL.lines().all(|l| l.len() <= 32));
+        let table = source("BASIC").unwrap().split("\nKT_A").nth(1).unwrap();
+        let keywords: Vec<&str> = table
+            .lines()
+            .take_while(|l| !l.starts_with("KT_END"))
+            .filter_map(|l| l.split('"').nth(1))
+            .collect();
+        assert!(keywords.len() > 110);
+        let words: HashSet<&str> = BASIC_MANUAL
+            .split(|c: char| !c.is_ascii_uppercase() && c != '$')
+            .collect();
+        for keyword in keywords {
+            assert!(words.contains(keyword), "{keyword}");
         }
     }
 

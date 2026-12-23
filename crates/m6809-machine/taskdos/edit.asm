@@ -29,8 +29,10 @@ KEYC    EQU 28
 LSTART  EQU 29           ; START OF THE CURSOR LINE
 COUNT   EQU 31
 MSG     EQU 32           ; SHOWN ONCE INSTEAD OF THE NAME
+ELINE   EQU 34           ; LINE WHERE BASIC STOPPED
 NAME    EQU $40
 FTEXT   EQU $60          ; TEXT TO FIND
+RUNL    EQU $80          ; COMMAND LINE FOR BASIC
 CLIP    EQU $0100        ; LINES CUT
 CLIPSZ  EQU $0400
 ROWS    EQU 15
@@ -179,6 +181,8 @@ KEYS    FCB 8
         FDB TAB-KEYS
         FCB 19
         FDB SAVE-KEYS
+        FCB 18
+        FDB RUNBAS-KEYS
         FCB 24
         FDB SAVEQ-KEYS
         FCB 17
@@ -200,6 +204,9 @@ M_USE   FCC "EDIT NAME",13,0
 M_FIND  FCC "FIND: ",0
 M_ASK   FCC "SAVE CHANGES (Y/N)? ",0
 M_KEYS  FCC "CLR/=HELP",0
+M_BAS   FCC "BASIC /",0
+M_NBAS  FCC "NO .BAS FILE",0
+M_KEY   FCC "press a key",0
 M_HELP  FCC "ARROWS       MOVE",13
         FCC "SHIFT+LEFT   ERASE",13
         FCC "CLEAR+ A E   START, END OF LINE",13
@@ -211,6 +218,7 @@ M_HELP  FCC "ARROWS       MOVE",13
         FCC "       F G   FIND, FIND AGAIN",13
         FCC "       W     SPACES TO COLUMN 8",13
         FCC "       S     SAVE",13
+        FCC "       R     RUN IT WITH BASIC",13
         FCC "       X     SAVE AND END",13
         FCC "       Q     END (OR BREAK)",13,13
         FCC "CLEAR ALONE  NEXT SCREEN",0
@@ -587,6 +595,119 @@ I9      PSHS B
         JSR PERROR
         JSR GETC
         ORCC #1
+        RTS
+
+; ---- RUN A BASIC PROGRAM ----
+RUNBAS  LDX <BASE        ; NAME.BAS?
+        LEAX NAME,X
+R1      LDA ,X+
+        BEQ R2
+        CMPA #'.
+        BNE R1
+        LDD ,X
+        ANDA #$5F
+        ANDB #$5F
+        CMPD #$4241      ; BA
+        BNE R2
+        LDA 2,X
+        ANDA #$5F
+        CMPA #'S
+        BEQ R3
+R2      LEAX M_NBAS,PCR
+        STX <MSG
+        RTS
+R3      TST <MOD         ; IT READS THE FILE
+        BEQ R4
+        LBSR SAVE
+        BCC R4
+        RTS
+R4      LDX <BASE        ; BASIC /ADDRESS NAME
+        LEAX RUNL,X
+        LEAY M_BAS,PCR
+R5      LDA ,Y+
+        STA ,X+
+        BNE R5
+        LEAX -1,X
+        LDD #0
+        STD <ELINE
+        LDD <BASE
+        ADDD #ELINE
+        LBSR LETTS
+        TFR B,A
+        LBSR LETTS
+        LDA #32
+        STA ,X+
+        LDY <BASE
+        LEAY NAME,Y
+R6      LDA ,Y+
+        STA ,X+
+        BNE R6
+        LDA #12
+        JSR PUTC
+        LDX <BASE
+        LEAX RUNL,X
+        CLRA
+        JSR SPAWN
+        BCC R7
+        JSR PERROR
+        BRA R8
+R7      JSR WAIT
+R8      JSR GETCUR
+        TSTB
+        BEQ R9
+        JSR PUTNL
+R9      LEAX M_KEY,PCR
+        JSR PUTS
+        JSR GETC
+        LDD <ELINE       ; GO TO THE BAD LINE
+        BEQ R14
+        LBSR GOTOP
+R10     LDX <GAPE        ; ITS NUMBER
+        LDD #0
+        STD <WANT
+R11     CMPX <BEND
+        BHS R13
+        LDB ,X+
+        CMPB #32
+        BEQ R11
+R12     SUBB #'0
+        CMPB #9
+        BHI R13
+        PSHS B
+        LDD <WANT        ; TIMES TEN
+        ASLB
+        ROLA
+        STD <WANT
+        ASLB
+        ROLA
+        ASLB
+        ROLA
+        ADDD <WANT
+        ADDB ,S+
+        ADCA #0
+        STD <WANT
+        LDB ,X+
+        BRA R12
+R13     LDD <WANT
+        CMPD <ELINE
+        BEQ R14
+        LBSR ENDL
+        LBSR RIGHT
+        BCC R10
+        LBSR GOTOP
+R14     RTS
+; A AS TWO LETTERS FROM A TO P AT X
+LETTS   PSHS A
+        LSRA
+        LSRA
+        LSRA
+        LSRA
+        ADDA #'A
+        STA ,X+
+        PULS A
+        ANDA #15
+        ADDA #'A
+        STA ,X+
         RTS
 
 HELP    LDA #12

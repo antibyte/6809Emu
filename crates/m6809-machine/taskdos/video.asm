@@ -205,4 +205,89 @@ AS1     BSR AREG
 AREG    STB AADDR
         STA ADATA
         RTS
+
+; ---- speech synthesizer: CTS256A-AL2 with SP0256-AL2 ----
+; Like a printer it is for all programs. $FF52 takes text, $FF50 single sounds.
+
+SDATA   EQU $FF50        ; bit 1: silent
+STEXT   EQU $FF52
+SSTAT   EQU $FF53        ; bit 0: still working on the text
+E_NOSAY EQU 19
+
+; Speak text X when the last one is finished.
+SAY     PSHS CC,D,X
+SAY1    ORCC #$50
+        LDA SSTAT
+        ANDA #$FC
+        BNE SAY4
+        BSR TALKS
+        BEQ SAY2
+        LDD #2
+        JSR SLEEP
+        BRA SAY1
+SAY2    LDA ,X+
+        BEQ SAY3
+        STA STEXT
+        BRA SAY2
+SAY3    LDA #13
+        STA STEXT
+        PULS CC
+        ANDCC #$FE
+        PULS D,X,PC
+SAY4    LDB #E_NOSAY
+        STB 2,S
+        PULS CC
+        ORCC #1
+        PULS D,X,PC
+
+TALKS   LDA SSTAT        ; $FF: there is no chip
+        BITA #$FC
+        BNE TA2
+        LSRA
+        BCS TA1
+        LDA SDATA
+        BITA #2
+        BNE TA2
+TA1     LDA #1
+        RTS
+TA2     CLRA
+        RTS
+
+; ---- routines called 60 times per second ----
+; Call X from the interrupt, with DP as now and A = ticks since the last time.
+HOOK    PSHS CC,D,Y
+        ORCC #$50
+        BSR UNHOOK
+        LEAX ,X
+        BEQ HK2
+        CLRA
+        BSR HKFIND
+        BCS HK3
+        LDA CURPID
+        TFR DP,B
+        STD ,Y
+        STX 2,Y
+HK2     PULS CC
+        ANDCC #$FE
+        PULS D,Y,PC
+HK3     LDB #E_TASKS
+        STB 2,S
+        PULS CC
+        ORCC #1
+        PULS D,Y,PC
+
+UNHOOK  LDA CURPID
+        BSR HKFIND
+        BCS HKF2
+        CLR ,Y
+        RTS
+; Entry of program A > Y; carry: there is none
+HKFIND  LDY #HOOKT
+HKF1    CMPA ,Y
+        BEQ HKF2
+        LEAY 4,Y
+        CMPY #HOOKT+20
+        BNE HKF1
+        ORCC #1
+HKF2    RTS
 KEND

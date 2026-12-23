@@ -631,10 +631,13 @@ J1      LBSR ENTRY       ; NO COMMAND: OPEN THE FILE
 J2      CMPD #$4241      ; BA
         LBNE VIEW
         LDA 10,X
-        CMPA #'T
-        LBNE VIEW
         LEAY M_DO,PCR
-        BRA RUNFIL
+        CMPA #'T
+        BEQ RUNFIL
+        LEAY M_BAS,PCR
+        CMPA #'S
+        BEQ RUNFIL
+        LBRA VIEW
 
 EDITF   LEAY M_EDIT,PCR
         BRA J3
@@ -1649,6 +1652,7 @@ M_SORT2 FCC "SORTED BY SIZE",0
 M_SORT3 FCC "NOT SORTED",0
 M_NONE  FCB 0
 M_DO    FCC "DO ",0
+M_BAS   FCC "BASIC ",0
 M_EDIT  FCC "EDIT ",0
 M_ASM   FCC "ASM ",0
 M_MORE  FCC "more",0

@@ -102,7 +102,7 @@ SHB4    CLR ,X
         LBEQ SH1
         BRA SHDO
 
-BANNER  FCC "TASKDOS 1.3 - TRY HELP OR MC",13,0
+BANNER  FCC "TASKDOS 1.4 - TRY HELP OR MC",13,0
 PROMPT  FCC ":>",0
 BREAKM  FCC "BREAK",13,0
 BGMSG   FCC "TASK ",0
@@ -133,6 +133,8 @@ CMDTAB  FCC "DIR  "
         FDB CLS
         FCC "DO   "
         FDB DOC
+        FCC "SAY  "
+        FDB SAYC
         FCC "HELP "
         FDB HELP
         FCC "BYE  "
@@ -331,7 +333,7 @@ DRFAT   EQU 20
 
 DIR     LDA #1
         JSR MORE
-        JSR DIRINI
+        BSR DIRINI
         LDA <DVPAT+8     ; DIR NAME means NAME.*
         CMPA #32
         BNE DR1
@@ -359,7 +361,7 @@ DR1     TFR DP,A         ; granule table behind the directory buffer
         JSR PUTC
         LDX #DIRM2
         JSR PUTS
-DR2     JSR DIRNEX
+DR2     BSR DIRNEX
         BCS DR6
         LDB #8
         BSR DRNAME
@@ -602,6 +604,10 @@ REN     STX <0
 ECHO    JSR PUTS
         JMP PUTNL
 
+SAYC    JSR SAY
+        LBCS PERROR
+        RTS
+
 CLS     LDA #12
         JMP PUTC
 
@@ -780,6 +786,8 @@ HELPM   FCC "DIR [N:][NAME]  LIST FILES",13
         FCC "CLEAR           NEXT SCREEN",13
         FCC "BREAK           STOP PROGRAM",13
         FCC "DO NAME         RUN NAME.BAT",13
+        FCC "SAY TEXT        SPEAK",13
+        FCC "BASIC [NAME]    PROGRAMMING",13
         FCC "MC              TWO WINDOWS",13
         FCC "MUNCH  BLOCKS   GAMES",13
         FCC "TYPE README.TXT ABOUT THE REST",13,0
