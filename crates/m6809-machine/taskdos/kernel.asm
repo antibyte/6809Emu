@@ -433,6 +433,9 @@ TK5     LDA P_STAT,X
 TK6     LEAX 32,X
         CMPX #PTEND
         BLO TK5
+        CLR $FF02        ; what DRTICK compares with; a key that goes down
+        LDA $FF00        ; from here on is new for it
+        STA KRAW
         BSR KSCAN
         LDU ACONP        ; blink the cursor
         LDA C_CUR,U
