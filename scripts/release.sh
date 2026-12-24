@@ -54,34 +54,16 @@ if git rev-parse "$TAG" >/dev/null 2>&1; then
   fi
 fi
 
-set_json_version() {
-  local path="$1"
-  node -e "
-    const fs = require('fs');
-    const p = JSON.parse(fs.readFileSync('$path','utf8'));
-    p.version = '$VERSION';
-    fs.writeFileSync('$path', JSON.stringify(p, null, 2) + '\n');
-  "
-  echo "  updated $path → $VERSION"
-}
-
 if [[ "$DRY_RUN" == true ]]; then
   echo "[dry-run] would bump to $VERSION and push tag $TAG"
   exit 0
 fi
 
 echo "Bumping version files..."
-set_json_version package.json
-set_json_version src-tauri/tauri.conf.json
-
-# workspace.package.version in root Cargo.toml
-if grep -q '\[workspace.package\]' Cargo.toml; then
-  perl -i -0pe "s/(\[workspace\.package\][^\[]*?^version\s*=\s*)\"[^\"]+\"/\${1}\"$VERSION\"/ms" Cargo.toml
-  echo "  updated Cargo.toml → $VERSION"
-fi
+node scripts/set-version.js "$VERSION"
 
 if [[ "$SKIP_COMMIT" != true ]]; then
-  git add package.json src-tauri/tauri.conf.json Cargo.toml
+  git add package.json package-lock.json src-tauri/tauri.conf.json Cargo.toml Cargo.lock
   if ! git diff --cached --quiet; then
     git commit -m "chore: release $TAG"
     echo "Committed version bump."

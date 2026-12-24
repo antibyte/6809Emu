@@ -340,11 +340,12 @@ passed; if something fails, repeat the failed jobs or delete the draft.
 ### One-command release (recommended)
 
 ```powershell
-# bumps version files, commits, tags v0.2.0, pushes → Actions builds installers
-pwsh ./scripts/release.ps1 -Version 0.2.0
+# Windows: bumps version files, commits, tags v0.2.0, pushes → Actions builds installers
+npm run release -- -Version 0.2.0
 ```
 
 ```bash
+# macOS / Linux
 ./scripts/release.sh 0.2.0
 ```
 
@@ -392,7 +393,7 @@ npx tauri signer generate -w $env:USERPROFILE\.tauri\6809emu.key -f --ci
 | `TAURI_SIGNING_PRIVATE_KEY` | Full contents of `6809emu.key` (or the private key string printed by the CLI) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password if the key has one; omit or leave empty otherwise |
 
-4. Ship a release as usual (`scripts/release.ps1`). The workflow uploads installers
+4. Ship a release as usual (`npm run release`). The workflow uploads installers
    plus `latest.json` and `.sig` files used by the in-app updater.
 
 **Important:** If you lose the private key, existing installs cannot verify new updates
