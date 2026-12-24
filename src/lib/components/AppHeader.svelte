@@ -4,6 +4,7 @@
   import { locale } from "../i18n";
   import Icon from "./Icon.svelte";
   import Popover from "./Popover.svelte";
+  import logo from "../assets/logo.png";
   import { layout, togglePanel, type PanelId } from "../layout";
   import { toHex } from "../format";
   import type { DiskSystem } from "../disks";
@@ -224,7 +225,7 @@
 
 <header class="app-header">
   <div class="brand">
-    <span class="logo">6809</span>
+    <img class="logo" src={logo} alt="6809" width="33" height="26" draggable="false" />
     <span class="brand-title">{$t("app.title")}</span>
   </div>
 
@@ -487,16 +488,8 @@
   }
 
   .logo {
-    font-family: var(--font-mono);
-    font-weight: 700;
-    font-size: 12px;
-    letter-spacing: 0.02em;
-    color: var(--accent);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
-    border-radius: 4px;
-    padding: 3px 7px;
-    line-height: 1;
+    display: block;
+    flex-shrink: 0;
   }
 
   .brand-title {

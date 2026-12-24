@@ -1,6 +1,12 @@
-# 6809 Emulator
+<p align="center">
+  <img src="docs/logo.png" alt="Logo: a small tube monitor with the legs of a chip, showing 6809 in green" width="240">
+</p>
 
-MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
+<h1 align="center">6809 Emulator</h1>
+
+<p align="center">
+  MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
+</p>
 
 ## Features
 
