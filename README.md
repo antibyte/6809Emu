@@ -8,6 +8,8 @@
   MC6809 / HD6309 CPU debugger with Rust core, Tauri desktop shell, and Svelte UI.
 </p>
 
+![The main window with registers, disassembler, assembler, memory and execution trace; the screen shows a surface drawn by a BASIC program in TaskDOS](docs/screenshot.png)
+
 ## Features
 
 - Full MC6809 instruction set incl. the undocumented opcodes and index
