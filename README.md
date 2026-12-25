@@ -53,6 +53,9 @@
   disturb I/O devices)
 - Breakpoints, execution trace, session save/load
 - Binary import/export
+- Sends memory or an assembled program over USB to the EPROM emulator
+  [EPROM-EMU-NG](https://github.com/Kris-Sekula/EPROM-EMU-NG), to run it in a real
+  computer
 - Bilingual UI (DE / EN)
 - In-app updates from GitHub Releases
 - Optional SP0256-AL2 speech + CTS256A-AL2 text-to-speech (MMIO `$FF50`, Speak UI)
@@ -270,6 +273,38 @@ Mask ROMs (`sp0256-al2.bin`, `cts256a.bin`) are General Instrument / Microchip
 IP; fetch them with `scripts/fetch-roms.ps1` and redistribute only where you
 have the right to do so. `al2.bin` is bit-reversed on load (public dump order).
 
+## EPROM emulator (EPROM-EMU-NG)
+
+[EPROM-EMU-NG](https://github.com/Kris-Sekula/EPROM-EMU-NG) by Kris Sekula is an
+open hardware device that takes the place of an EPROM in a real computer: an Arduino
+Nano fills a static RAM over USB and connects it to the EPROM socket. **File → Send to
+EPROM emulator…** sends it what you have in 6809Emu:
+
+- **Data**: the memory as the emulated CPU sees it (ROMs and cartridges included), or
+  the program in the assembler editor. Unused bytes of a program become `$FF`; code
+  outside the EPROM is reported and left out.
+- **EPROM type**: 2716, 2732, 2764, 27128, 27256, 27512, 28C64 or 28C256, and the
+  address at which the CPU of the target system sees it. By default the EPROM ends at
+  `$FFFF`, where the 6809 looks for its vectors. The dialog shows where the CPU will
+  start and warns if there is no reset vector.
+- **In the device**: on request the image is also stored in the serial EEPROM of the
+  device and loaded at power-on.
+
+While the data is sent, the device holds the target system in reset. If the transfer
+fails, it stays there, so a half-written EPROM never runs.
+
+Good to know:
+
+- Firmware 2.0 or later is needed (the 28C types need 2.0rc7 or later). The firmware
+  itself is not part of 6809Emu; install it as described by the project above.
+- The protocol has neither checksums nor a way to read the memory back. 6809Emu notices
+  lost bytes by the delayed answer and sends the block again, but it cannot verify the
+  contents.
+- Opening the serial port restarts the Arduino, and its firmware then clears a byte of
+  the image. So do not open the port with a terminal program after sending; if you did,
+  send again.
+- On Linux you need access to the serial port, usually by being in the group `dialout`.
+
 ## Prerequisites
 
 - Rust (stable)
@@ -300,6 +335,7 @@ crates/m6809-asm     — Assembler and disassembler
 crates/m6809-machine — CoCo 2 / Dragon 32 / MsBasic machines and chips
                        (PIA, SAM, VDG, ACIA, WD179x floppy controllers,
                        TMS9918A, AY-3-8910, SP0256, CTS256A/TMS7000)
+crates/eprom-emu     — Protocol of the EPROM emulator EPROM-EMU-NG
 src-tauri/           — Tauri backend and commands
 src/                 — Svelte frontend
 ```

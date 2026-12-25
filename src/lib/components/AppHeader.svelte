@@ -21,6 +21,7 @@
     onInterrupt,
     onImport,
     onExport,
+    onSendEprom,
     onSaveSession,
     onLoadSession,
     cpuVariant,
@@ -87,6 +88,7 @@
     onInterrupt: (type: "irq" | "firq" | "nmi") => void;
     onImport: () => void;
     onExport: () => void;
+    onSendEprom: () => void;
     onSaveSession: () => void;
     onLoadSession: () => void;
     cpuVariant: CpuVariant;
@@ -264,6 +266,9 @@
         </button>
         <button class="menu-item" onclick={onExport} disabled={busy} title={$t("memory.exportHint")}>
           <Icon name="export" size={13} /> {$t("menu.export")}
+        </button>
+        <button class="menu-item" onclick={onSendEprom} title={$t("eprom.menuHint")}>
+          <Icon name="chip" size={13} /> {$t("menu.eprom")}
         </button>
         <div class="menu-sep"></div>
         <button class="menu-item" onclick={onSaveSession} disabled={busy}>

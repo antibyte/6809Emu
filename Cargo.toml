@@ -4,6 +4,7 @@ members = [
     "crates/m6809-core",
     "crates/m6809-asm",
     "crates/m6809-machine",
+    "crates/eprom-emu",
     "src-tauri",
 ]
 

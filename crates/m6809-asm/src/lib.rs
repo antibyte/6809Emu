@@ -17,6 +17,10 @@ pub struct AssembledProgram {
     /// Load address from the first `ORG` directive (default `$0100`).
     pub origin: u16,
     pub bytes: Vec<u8>,
+    /// Where `bytes` holds code or data, as (address, length). Gaps between
+    /// `ORG` sections and memory reserved with `RMB` are left out; in `bytes`
+    /// both are zero. A program that runs past `$FFFF` has addresses above it.
+    pub content: Vec<(u32, usize)>,
     /// Maps the 1-based **original source line number** to the address of the
     /// code emitted by that line. Lines that produce no code (comments, blank
     /// lines, `EQU`/`SET`, `END`, and pure-label lines) are omitted. Used to set
@@ -478,7 +482,8 @@ fn statement_size(
 pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
     let mut origin: u32 = 0x0100;
     let mut pc: u32 = origin;
-    let mut output: BTreeMap<u32, u8> = BTreeMap::new();
+    // `None` is a byte reserved with RMB.
+    let mut output: BTreeMap<u32, Option<u8>> = BTreeMap::new();
     let mut labels: HashMap<String, u32> = HashMap::new();
     let mut constants: HashSet<String> = HashSet::new();
 
@@ -572,7 +577,7 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
                 record_line(&mut line_map, line_no, pc);
                 let count = parse_expression(parsed.statement[4..].trim(), line_no, &labels, pc)?;
                 for _ in 0..count {
-                    emit(&mut output, pc, 0);
+                    output.insert(pc, None);
                     pc += 1;
                 }
                 continue;
@@ -607,6 +612,7 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
         return Ok(AssembledProgram {
             origin: origin as u16,
             bytes: Vec::new(),
+            content: Vec::new(),
             line_map: HashMap::new(),
         });
     }
@@ -614,16 +620,20 @@ pub fn assemble(source: &str) -> Result<AssembledProgram, AsmError> {
     let min_addr = output.keys().next().copied().unwrap_or(origin);
     let max_addr = output.keys().next_back().copied().unwrap_or(min_addr);
     let mut bin = vec![0u8; (max_addr - min_addr + 1) as usize];
-    for (addr, byte) in &output {
-        let idx = (*addr - min_addr) as usize;
-        if idx < bin.len() {
-            bin[idx] = *byte;
+    let mut content: Vec<(u32, usize)> = Vec::new();
+    for (&addr, byte) in &output {
+        let Some(byte) = byte else { continue };
+        bin[(addr - min_addr) as usize] = *byte;
+        match content.last_mut() {
+            Some((start, len)) if *start + *len as u32 == addr => *len += 1,
+            _ => content.push((addr, 1)),
         }
     }
 
     Ok(AssembledProgram {
         origin: min_addr as u16,
         bytes: bin,
+        content,
         line_map,
     })
 }
@@ -634,8 +644,8 @@ fn record_line(line_map: &mut HashMap<usize, u16>, line: usize, addr: u32) {
     line_map.entry(line).or_insert(addr as u16);
 }
 
-fn emit(out: &mut BTreeMap<u32, u8>, addr: u32, byte: u8) {
-    out.insert(addr, byte);
+fn emit(out: &mut BTreeMap<u32, Option<u8>>, addr: u32, byte: u8) {
+    out.insert(addr, Some(byte));
 }
 
 // ── Instruction table ────────────────────────────────────────────────────
@@ -2446,6 +2456,22 @@ TABLE   FCB 1,2
         for text in ["FCB -129", "FCB 256", "FDB -32769", "FDB 65536"] {
             assert!(assemble(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn content_leaves_out_gaps_and_reserved_memory() {
+        let source = " ORG $0200\nVAR RMB 4\n ORG $E000\n LDA #1\nBUF RMB 2\n FCB 0,5\n ORG $FFFE\n FDB $E000";
+        let program = assemble(source).unwrap();
+        assert_eq!(program.origin, 0x0200);
+        assert_eq!(program.bytes.len(), 0xFE00);
+        assert_eq!(program.content, [(0xE000, 2), (0xE004, 2), (0xFFFE, 2)]);
+        assert_eq!(
+            assemble("ORG $FFF0\nNOP\nRMB 20\nNOP").unwrap().content,
+            [(0xFFF0, 1), (0x1_0005, 1)]
+        );
+        // Data placed on top of a reserved area counts.
+        assert_eq!(assemble("ORG 0\nRMB 3\nORG 1\nFCB 7").unwrap().content, [(1, 1)]);
+        assert_eq!(assemble("ORG 0\nRMB 3").unwrap().bytes, [0, 0, 0]);
     }
 
     #[test]

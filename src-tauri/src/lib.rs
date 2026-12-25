@@ -1,4 +1,5 @@
 mod commands;
+mod eprom;
 mod state;
 
 use std::sync::atomic::AtomicBool;
@@ -20,7 +21,12 @@ pub fn run() {
             trace_limit: Mutex::new(200),
             floppy_sound: AtomicBool::new(true),
         }))
+        .manage(eprom::EpromSession::default())
         .invoke_handler(tauri::generate_handler![
+            eprom::eprom_ports,
+            eprom::eprom_preview,
+            eprom::eprom_upload,
+            eprom::eprom_cancel,
             commands::reset_emulator,
             commands::step,
             commands::run_emulator,

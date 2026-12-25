@@ -23,6 +23,7 @@
   import AppHeader from "./lib/components/AppHeader.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import ShortcutsOverlay from "./lib/components/ShortcutsOverlay.svelte";
+  import EpromDialog from "./lib/components/EpromDialog.svelte";
   import UpdateDialog from "./lib/components/UpdateDialog.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import { t, locale, toggleLocale } from "./lib/i18n";
@@ -136,6 +137,7 @@ start   LDA  #$42
   let activeMainTab = $state("disasm");
   let activeBottomTab = $state("memory");
   let showShortcuts = $state(false);
+  let showEpromDialog = $state(false);
   let showVideoModal = $state(false);
   let appVersion = $state("");
   let updateOffer = $state<UpdateOffer | null>(null);
@@ -1867,6 +1869,7 @@ start   LDA  #$42
     onInterrupt={handleInterrupt}
     onImport={handleImport}
     onExport={handleExport}
+    onSendEprom={() => (showEpromDialog = true)}
     onSaveSession={handleSaveSession}
     onLoadSession={handleLoadSession}
     cpuVariant={cpu?.variant ?? "mc6809"}
@@ -2335,6 +2338,8 @@ start   LDA  #$42
 />
 
 <ShortcutsOverlay open={showShortcuts} onClose={() => (showShortcuts = false)} />
+
+<EpromDialog open={showEpromDialog} source={asmSource} onClose={() => (showEpromDialog = false)} />
 
 <UpdateDialog
   open={showUpdateDialog}

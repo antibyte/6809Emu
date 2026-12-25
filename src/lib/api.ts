@@ -2,6 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  EpromPort,
+  EpromPreview,
+  EpromProgress,
+  EpromRequest,
   CpuState,
   DisasmLine,
   CpuVariant,
@@ -444,6 +448,38 @@ export async function speechSay(text: string): Promise<string | null> {
 /** CTS256A "O.K." greeting after reset on/off. */
 export async function setSpeechGreeting(on: boolean): Promise<SpeechState | null> {
   return invoke("set_speech_greeting_cmd", { on });
+}
+
+// ---- EPROM emulator EPROM-EMU-NG ----
+
+/** The serial ports, the most promising ones first. */
+export async function epromPorts(): Promise<EpromPort[]> {
+  return invoke("eprom_ports");
+}
+
+/** Rejects with an `EpromError`, like the upload. */
+export async function epromPreview(request: EpromRequest): Promise<EpromPreview> {
+  return invoke("eprom_preview", { request });
+}
+
+/** Returns the version of the device's firmware. */
+export async function epromUpload(
+  port: string,
+  request: EpromRequest,
+  save: boolean,
+  autoload: boolean
+): Promise<string> {
+  return invoke("eprom_upload", { port, request, save, autoload });
+}
+
+export async function epromCancel(): Promise<void> {
+  return invoke("eprom_cancel");
+}
+
+export function onEpromProgress(
+  callback: (progress: EpromProgress) => void
+): Promise<() => void> {
+  return listen<EpromProgress>("eprom-progress", (event) => callback(event.payload));
 }
 
 export const RUN_SPEED_PRESETS: { label: string; config: RunSpeedConfig }[] = [

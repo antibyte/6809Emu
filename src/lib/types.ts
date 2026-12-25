@@ -284,3 +284,43 @@ export interface VdpFrame extends ScreenFrame {
 
 /** Which picture the video panel shows. */
 export type VideoSource = "vdg" | "vdp";
+
+/** A serial port of the computer. */
+export interface EpromPort {
+  name: string;
+  /** What the USB device calls itself; may be empty. */
+  label: string;
+  usb: boolean;
+  /** Has a USB chip that is found on the Arduino Nano of the EPROM emulator. */
+  likely: boolean;
+}
+
+/** What to send to the EPROM emulator. */
+export interface EpromRequest {
+  eprom: string;
+  /** Address at which the target CPU sees the first byte. */
+  base: number;
+  /** Source text to assemble, or null for the memory of the emulator. */
+  source: string | null;
+}
+
+export interface EpromPreview {
+  size: number;
+  used: number;
+  outside: number;
+  first_outside: number | null;
+  /** Only if the EPROM reaches up to $FFFF. */
+  reset_vector: number | null;
+}
+
+export interface EpromProgress {
+  step: "connecting" | "sending" | "starting";
+  done: number;
+  total: number;
+}
+
+/** `code` selects the text `eprom.error.…`, `detail` fills it in. */
+export interface EpromError {
+  code: string;
+  detail: string;
+}

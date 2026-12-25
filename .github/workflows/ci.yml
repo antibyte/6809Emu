@@ -28,20 +28,22 @@ jobs:
 
       # Library crates only — src-tauri (m6809-emu) needs GTK/WebKit and is
       # covered by the Release workflow on a fully provisioned runner.
-      - name: cargo test (core / asm / machine)
+      - name: cargo test (core / asm / machine / eprom-emu)
         run: >
           cargo test
           -p m6809-core
           -p m6809-asm
           -p m6809-machine
+          -p eprom-emu
           --all-features
 
-      - name: cargo clippy (core / asm / machine)
+      - name: cargo clippy (core / asm / machine / eprom-emu)
         run: >
           cargo clippy
           -p m6809-core
           -p m6809-asm
           -p m6809-machine
+          -p eprom-emu
           --all-targets
           -- -D warnings
         continue-on-error: true

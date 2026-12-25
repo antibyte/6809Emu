@@ -1,0 +1,8 @@
+[package]
+name = "eprom-emu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sends images to the EPROM emulator EPROM-EMU-NG"
+
+[dependencies]
