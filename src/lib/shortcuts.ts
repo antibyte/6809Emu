@@ -18,7 +18,7 @@ function isFunctionKey(key: string): boolean {
 }
 
 /** Keys the web view answers with a page reload, which would drop the source and all UI state. */
-function isReloadKey(e: KeyboardEvent): boolean {
+export function isReloadKey(e: KeyboardEvent): boolean {
   return e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r");
 }
 

@@ -1,12 +1,14 @@
 <script lang="ts">
   import { fade, scale } from "svelte/transition";
   import { confirmRequest } from "../confirm";
+  import { isReloadKey } from "../shortcuts";
 
   let panel: HTMLDivElement | undefined = $state();
   let cancelButton: HTMLButtonElement | undefined = $state();
 
   function onWindowKeydown(e: KeyboardEvent) {
     if (!$confirmRequest) return;
+    if (isReloadKey(e)) e.preventDefault();
     if (e.key === "Escape") {
       e.preventDefault();
       $confirmRequest.answer(false);
